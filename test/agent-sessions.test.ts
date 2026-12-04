@@ -159,6 +159,13 @@ beforeEach(async () => {
 		now,
 	);
 	db.rows(
+		"INSERT INTO personal_tokens (id, user_id, name, token_hash, token_hint, created_at, updated_at) VALUES ('pt-1', ?, 'テスト', ?, 'sgu_…', ?, ?)",
+		"user1",
+		await sha256Hex(PERSONAL_TOKEN),
+		now,
+		now,
+	);
+	db.rows(
 		"INSERT INTO provider_keys (id, owner_id, provider, label, encrypted_key, key_hint, created_at) VALUES ('pk1', 'owner1', 'anthropic', 'k', ?, 'real', ?)",
 		await encryptText(SECRET, "sk-ant-real"),
 		now,

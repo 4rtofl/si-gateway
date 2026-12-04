@@ -47,6 +47,13 @@ async function seedUsers(db: FakeD1): Promise<void> {
 		now,
 		now,
 	);
+	db.rows(
+		"INSERT INTO personal_tokens (id, user_id, name, token_hash, token_hint, created_at, updated_at) VALUES ('pt-1', ?, 'テスト', ?, 'sgu_…', ?, ?)",
+		U1,
+		await sha256Hex(PERSONAL_TOKEN),
+		now,
+		now,
+	);
 }
 
 async function seedProviderKey(
@@ -689,11 +696,6 @@ describe("sigw キーの API キーの登録・差し替え・外す(API)", () =
 
 	it("差し替えたキーは、キャッシュを読み直すと中継で使われ、前のキーはもう使われない", async () => {
 		const { db, env, call, issue } = await apiSetup();
-		db.rows(
-			"UPDATE users SET personal_token_hash = ? WHERE id = ?",
-			await sha256Hex(PERSONAL_TOKEN),
-			U1,
-		);
 		const { id, token } = await issue();
 		const send = async () => {
 			const { ctx, settle } = fakeCtx();

@@ -23,6 +23,14 @@ import {
 	updateSigwKey,
 } from "../db/keys.ts";
 import {
+	createPersonalToken,
+	deletePersonalToken,
+	listPersonalTokens,
+	personalTokenName,
+	renamePersonalToken,
+	rotatePersonalToken,
+} from "../db/personal-tokens.ts";
+import {
 	createSession,
 	deleteCliToken,
 	deleteSessionByToken,
@@ -30,7 +38,7 @@ import {
 	listCliTokens,
 } from "../db/sessions.ts";
 import { dailyCosts, listUsageEvents, summarizeUsage } from "../db/usage.ts";
-import { listUsers, rotatePersonalToken, type User } from "../db/users.ts";
+import { listUsers, type User } from "../db/users.ts";
 import { AppError, badRequest, notFound } from "../lib/errors.ts";
 import { usdToNano } from "../lib/money.ts";
 import { endOfJstDate, isMonth, monthOf } from "../lib/time.ts";
@@ -55,6 +63,7 @@ import type {
 	CliLoginPollJson,
 	CliLoginStartJson,
 	MeJson,
+	PersonalTokenInput,
 	PriceInput,
 	SettlementPreviewJson,
 	SigwKeyApiKeyInput,
@@ -269,7 +278,6 @@ route("GET", "/me", async ({ env, user, url }): Promise<MeJson> => {
 			id: user.id,
 			name: user.name,
 			avatar: user.avatar,
-			personalTokenHint: user.personalTokenHint,
 		},
 		members: members.map((member) => ({
 			id: member.id,
@@ -291,9 +299,46 @@ route("GET", "/me", async ({ env, user, url }): Promise<MeJson> => {
 	};
 });
 
-route("POST", "/me/personal-token", async ({ env, user }) => ({
-	token: await rotatePersonalToken(env.DB, user.id),
+// 前の CLI(sigw personal-token。1人1つの個人トークンを発行し直す形)。どのトークンを発行し直すか決められないので断る
+route("POST", "/me/personal-token", async () => {
+	throw badRequest(
+		"この版の CLI は使えなくなりました。sigw update で最新の版にしてください",
+	);
+});
+
+// ---- 個人トークン(自分のものだけ) ----
+
+route("GET", "/personal-tokens", ({ env, user }) =>
+	listPersonalTokens(env.DB, user.id),
+);
+
+route("POST", "/personal-tokens", async ({ env, user, request }) => {
+	const input = await body<PersonalTokenInput>(request);
+	return createPersonalToken(env.DB, user.id, personalTokenName(input?.name));
+});
+
+route(
+	"PATCH",
+	"/personal-tokens/:id",
+	async ({ env, user, params, request }) => {
+		const input = await body<PersonalTokenInput>(request);
+		await renamePersonalToken(
+			env.DB,
+			user.id,
+			params.id ?? "",
+			personalTokenName(input?.name),
+		);
+	},
+);
+
+// 発行し直す。古いトークンは使えなくなる(中継のキャッシュで、最大30秒は使える)
+route("POST", "/personal-tokens/:id/rotate", async ({ env, user, params }) => ({
+	token: await rotatePersonalToken(env.DB, user.id, params.id ?? ""),
 }));
+
+route("DELETE", "/personal-tokens/:id", async ({ env, user, params }) => {
+	await deletePersonalToken(env.DB, user.id, params.id ?? "");
+});
 
 route("GET", "/cli-tokens", ({ env, user }) => listCliTokens(env.DB, user.id));
 

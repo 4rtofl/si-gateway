@@ -23,7 +23,7 @@ export interface ProviderJson {
 }
 
 export interface MeJson {
-	user: MemberJson & { personalTokenHint: string | null };
+	user: MemberJson;
 	members: MemberJson[];
 	providers: ProviderJson[];
 	/** LLM を呼び出すときのオリジン(クライアントの base URL に使う) */
@@ -216,6 +216,21 @@ export interface PriceInput {
 	outputPerM: number;
 	cacheReadPerM?: number | null;
 	cacheWritePerM?: number | null;
+}
+
+/** 個人トークン。トークンそのものは返さず、見分け用の短い文字列(sgu_AbC…xYz)だけを返す */
+export interface PersonalTokenJson {
+	id: string;
+	name: string;
+	tokenHint: string;
+	createdAt: number;
+	/** 名前を変えたか、発行し直した時刻 */
+	updatedAt: number;
+}
+
+/** POST /api/personal-tokens の本文、PATCH /api/personal-tokens/:id の本文 */
+export interface PersonalTokenInput {
+	name?: string;
 }
 
 export interface CliTokenJson {
