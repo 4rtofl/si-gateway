@@ -185,7 +185,9 @@ async function load(
 		db.prepare(LINKS_SQL).bind(sigwHash),
 		"hash" in lookup
 			? db
-					.prepare("SELECT id FROM users WHERE personal_token_hash = ?")
+					.prepare(
+						"SELECT user_id AS id FROM personal_tokens WHERE token_hash = ?",
+					)
 					.bind(lookup.hash)
 			: db.prepare("SELECT id FROM users WHERE id = ?").bind(lookup.id),
 		db

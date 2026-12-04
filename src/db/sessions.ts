@@ -46,7 +46,7 @@ export async function findSessionUser(
 ): Promise<User | null> {
 	const row = await db
 		.prepare(
-			`SELECT s.id AS session_id, s.last_used_at, u.id, u.name, u.avatar, u.personal_token_hint
+			`SELECT s.id AS session_id, s.last_used_at, u.id, u.name, u.avatar
 			 FROM sessions s JOIN users u ON u.id = s.user_id
 			 WHERE s.token_hash = ? AND s.kind = ? AND (s.expires_at IS NULL OR s.expires_at > ?)`,
 		)
@@ -57,7 +57,6 @@ export async function findSessionUser(
 			id: string;
 			name: string;
 			avatar: string | null;
-			personal_token_hint: string | null;
 		}>();
 	if (!row) {
 		return null;
@@ -73,7 +72,6 @@ export async function findSessionUser(
 		id: row.id,
 		name: row.name,
 		avatar: row.avatar,
-		personalTokenHint: row.personal_token_hint,
 	};
 }
 

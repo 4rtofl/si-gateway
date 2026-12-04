@@ -26,6 +26,7 @@ import type {
 	CliLoginStartJson,
 	CliTokenJson,
 	MeJson,
+	PersonalTokenJson,
 	PriceRowJson,
 	SettlementJson,
 	SettlementPreviewJson,
@@ -67,7 +68,14 @@ const HELP = `sigw の CLI ${VERSION}
   --version                           版を表示する
 
   me                                  自分とメンバー、クライアントの base URL
-  personal-token                      個人トークンを発行し直す
+
+  personal-tokens                     自分の個人トークンの一覧
+  personal-tokens create --name <名前>
+                                      個人トークンを発行する
+  personal-tokens rename <ID> --name <名前>
+                                      個人トークンの名前を変える
+  personal-tokens rotate <ID> [--yes] 個人トークンを発行し直す(今のトークンは使えなくなる)
+  personal-tokens delete <ID> [--yes] 個人トークンを削除する(元には戻せない)
 
   keys                                sigw キーの一覧
   keys show <ID>                      sigw キーの詳細と今月の呼び出し
@@ -549,6 +557,7 @@ async function main(): Promise<void> {
 			user: { type: "string" },
 			key: { type: "string" },
 			model: { type: "string" },
+			name: { type: "string" },
 			q: { type: "string" },
 			input: { type: "string" },
 			output: { type: "string" },
@@ -610,9 +619,7 @@ async function main(): Promise<void> {
 	switch (command) {
 		case "me": {
 			const me = await call<MeJson>("GET", "/me");
-			console.log(
-				`${me.user.name}(${me.user.id})  個人トークン: ${me.user.personalTokenHint ?? "未発行"}`,
-			);
+			console.log(`${me.user.name}(${me.user.id})`);
 			console.log(`メンバー: ${me.members.map((m) => m.name).join("、")}`);
 			table(
 				["プロバイダ", "base URL"],
@@ -623,16 +630,79 @@ async function main(): Promise<void> {
 			);
 			return;
 		}
-		case "personal-token": {
-			const { token } = await call<{ token: string }>(
-				"POST",
-				"/me/personal-token",
-			);
-			console.log(token);
-			console.error(
-				"このトークンは今だけ表示します。今までの個人トークンは使えなくなりました。",
-			);
-			return;
+		case "personal-tokens": {
+			if (!sub) {
+				const tokens = await call<PersonalTokenJson[]>(
+					"GET",
+					"/personal-tokens",
+				);
+				if (tokens.length === 0) {
+					console.log(
+						"個人トークンはありません。sigw personal-tokens create --name <名前> で発行してください。",
+					);
+					return;
+				}
+				table(
+					["ID", "名前", "トークン", "発行", "更新"],
+					tokens.map((t) => [
+						t.id,
+						t.name,
+						t.tokenHint,
+						date(t.createdAt),
+						date(t.updatedAt),
+					]),
+				);
+				return;
+			}
+			if (sub === "create") {
+				const result = await call<{ id: string; token: string }>(
+					"POST",
+					"/personal-tokens",
+					{ name: required(values, "name") },
+				);
+				console.log(result.token);
+				console.error(
+					`発行しました(ID ${result.id})。このトークンは今だけ表示します。API キーには「sigw キー.このトークン」を入れます。`,
+				);
+				return;
+			}
+			if (sub === "rename" && arg1) {
+				await call("PATCH", `/personal-tokens/${arg1}`, {
+					name: required(values, "name"),
+				});
+				console.log("名前を変えました");
+				return;
+			}
+			if (sub === "rotate" && arg1) {
+				if (values.yes !== true) {
+					const answer = await prompt(
+						"発行し直しますか？今のトークンは使えなくなります。[y/N] ",
+					);
+					if (!/^(y|yes)$/i.test(answer)) {
+						process.exitCode = 1;
+						return;
+					}
+				}
+				const { token } = await call<{ token: string }>(
+					"POST",
+					`/personal-tokens/${arg1}/rotate`,
+				);
+				console.log(token);
+				console.error(
+					"このトークンは今だけ表示します。今までのトークンは使えなくなりました(反映まで最大30秒かかります)。",
+				);
+				return;
+			}
+			if (sub === "delete" && arg1) {
+				if (!(await confirmDelete(values))) {
+					process.exitCode = 1;
+					return;
+				}
+				await call("DELETE", `/personal-tokens/${arg1}`);
+				console.log("削除しました。反映まで最大30秒かかります。");
+				return;
+			}
+			break;
 		}
 		case "cli-tokens": {
 			const tokens = await call<CliTokenJson[]>("GET", "/cli-tokens");

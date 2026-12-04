@@ -109,6 +109,13 @@ async function setup() {
 		now,
 		now,
 	);
+	db.rows(
+		"INSERT INTO personal_tokens (id, user_id, name, token_hash, token_hint, created_at, updated_at) VALUES ('pt-1', ?, 'テスト', ?, 'sgu_…', ?, ?)",
+		U1,
+		await sha256Hex(PERSONAL_TOKEN),
+		now,
+		now,
+	);
 	for (const [id, owner, provider] of [
 		["pk-ant", U2, "anthropic"],
 		["pk-or", U3, "openrouter"],

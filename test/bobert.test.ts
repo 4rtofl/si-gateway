@@ -38,6 +38,13 @@ async function fakeDb(options: { delegatedOnly: boolean }) {
 		now,
 	);
 	db.rows(
+		"INSERT INTO personal_tokens (id, user_id, name, token_hash, token_hint, created_at, updated_at) VALUES ('pt-1', ?, 'テスト', ?, 'sgu_…', ?, ?)",
+		MEMBER,
+		await sha256Hex(PERSONAL_TOKEN),
+		now,
+		now,
+	);
+	db.rows(
 		"INSERT INTO provider_keys (id, owner_id, provider, label, encrypted_key, key_hint, created_at, delegated_only) VALUES ('pk-1', ?, 'anthropic', 'k', ?, '…key', ?, ?)",
 		OTHER_MEMBER,
 		await encryptText(SECRET, PROVIDER_API_KEY),
