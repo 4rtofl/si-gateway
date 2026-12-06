@@ -56,7 +56,7 @@
 		"GITHUB_OIDC_OWNER_ID": "338377614",
 		// GitHub のユーザーと、sigw のメンバー(Discord の ID)の対応。「GitHub のユーザー ID=Discord の ID」をカンマで区切る。
 		// GitHub のユーザー ID は gh api users/<ユーザー名> --jq .id で分かる。ここにいない人のワークフローからは呼べない
-		"GITHUB_MEMBERS": ""
+		"GITHUB_MEMBERS": "142487969=1148088717907595324,116938397=687896063545180253,86245490=662108579658203206"
 	},
 	// 値は .dev.vars に書く(.dev.vars.example を参照)。本番は「pnpm exec wrangler secret put <名前>」で入れる
 	"secrets": {
