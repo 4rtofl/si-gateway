@@ -3,7 +3,8 @@
  * - sigw キーは誰でも発行できる。API キーは、sigw キーごとに、プロバイダごとに1つまで登録する(sigw_key_providers)
  * - API キーは、登録した sigw キーだけのもの。ほかの sigw キーとは共有しない。登録した人が所有者(精算で払った人)になる。
  *   キーそのものは暗号化して保存し、画面には末尾4文字だけ出す
- * - 代理専用は、API キーを登録するときに決める。あとから公開の入口で使えるようにはしない
+ * - 「Org ユーザーを識別する」(代理専用)は sigw キーの設定。入れると、個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べる。
+ *   発行したあとでも入れられるが、外せない(Bobert の Vault のあるワークスペースのキーを、個人トークンで使えるようにしないため)
  * - sigw キーの変更・無効化・削除と、API キーの登録・差し替え・外すのは、発行した人と、API キーを登録した人ができる(canEditSigwKey)
  * - 外した・差し替えた API キーは削除する。削除しても行は残し、秘密の値(暗号化したキー、トークンのハッシュ)だけを消す。
  *   過去の使用量に名前を出すため。削除したキーは、一覧にも出さない
@@ -29,17 +30,26 @@ import {
 export interface NewApiKey {
 	provider: string;
 	apiKey: string;
-	/** 代理専用にする(BobertGateway からだけ使える)。登録したあとは変えられない */
+	/**
+	 * 前の CLI・API が送る、API キーごとの代理専用。0011 から sigw キーの設定になったので、true なら断る
+	 * (黙って無視すると、Bobert の Vault のあるワークスペースのキーを、個人トークンで使えるようにしてしまう)
+	 */
 	delegatedOnly?: boolean;
 }
 
 interface ValidApiKey {
 	provider: ProviderId;
 	apiKey: string;
-	delegatedOnly: boolean;
 }
 
+/** API キーごとの代理専用を送ってきたときのエラー */
+export const MOVED_DELEGATED_ONLY_MESSAGE =
+	"代理専用は、API キーごとではなく、sigw キーの設定(Org ユーザーを識別する)になりました。CLI は sigw update で最新の版にしてください";
+
 function validateApiKey(input: NewApiKey): ValidApiKey {
+	if (input.delegatedOnly === true) {
+		throw badRequest(MOVED_DELEGATED_ONLY_MESSAGE);
+	}
 	if (!isProviderId(input.provider)) {
 		throw badRequest(`プロバイダ ${input.provider} には対応していません`);
 	}
@@ -47,11 +57,7 @@ function validateApiKey(input: NewApiKey): ValidApiKey {
 	if (apiKey.length < 8 || /\s/.test(apiKey)) {
 		throw badRequest("API キーの形が正しくありません");
 	}
-	return {
-		provider: input.provider,
-		apiKey,
-		delegatedOnly: input.delegatedOnly === true,
-	};
+	return { provider: input.provider, apiKey };
 }
 
 /**
@@ -66,7 +72,7 @@ async function insertProviderKey(
 	const id = newId();
 	const statement = db
 		.prepare(
-			"INSERT INTO provider_keys (id, owner_id, provider, label, encrypted_key, key_hint, created_at, delegated_only) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			"INSERT INTO provider_keys (id, owner_id, provider, label, encrypted_key, key_hint, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
 		)
 		.bind(
 			id,
@@ -76,7 +82,6 @@ async function insertProviderKey(
 			await encryptText(encryptionSecret, input.apiKey),
 			`…${input.apiKey.slice(-4)}`,
 			now,
-			input.delegatedOnly ? 1 : 0,
 		);
 	return { id, statement };
 }
@@ -146,8 +151,6 @@ export interface LinkedProviderKey {
 	ownerName: string;
 	/** プロバイダキーが無効。このプロバイダだけ呼べない(0009 より前に無効にしたキーだけ) */
 	disabled: boolean;
-	/** 代理専用。このプロバイダの呼び出しは、BobertGateway からしか使えない */
-	delegatedOnly: boolean;
 	/** 登録した時刻 */
 	linkedAt: number;
 }
@@ -167,6 +170,8 @@ export interface SigwKey {
 	revokedAt: number | null;
 	/** 削除した時刻。削除したキーは、使用量に名前を出すときにだけ返す(listSigwKeys の includeDeleted) */
 	deletedAt: number | null;
+	/** Org ユーザーを識別する(代理専用)。個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べる */
+	delegatedOnly: boolean;
 }
 
 interface SigwKeyRow {
@@ -181,6 +186,7 @@ interface SigwKeyRow {
 	created_at: number;
 	revoked_at: number | null;
 	deleted_at: number | null;
+	delegated_only: number;
 }
 
 interface LinkRow {
@@ -191,17 +197,16 @@ interface LinkRow {
 	owner_id: string;
 	owner_name: string;
 	disabled_at: number | null;
-	delegated_only: number;
 	linked_at: number;
 }
 
 const SIGW_KEY_SELECT = `SELECT s.id, s.created_by, c.name AS created_by_name, s.purpose, s.token_hint, s.allowed_models,
-	s.monthly_limit_nano_usd, s.expires_at, s.created_at, s.revoked_at, s.deleted_at
+	s.monthly_limit_nano_usd, s.expires_at, s.created_at, s.revoked_at, s.deleted_at, s.delegated_only
 	FROM sigw_keys s
 	JOIN users c ON c.id = s.created_by`;
 
 const LINK_SELECT = `SELECT l.sigw_key_id, l.provider_key_id, l.provider, p.key_hint, p.owner_id, o.name AS owner_name,
-	p.disabled_at, p.delegated_only, l.created_at AS linked_at
+	p.disabled_at, l.created_at AS linked_at
 	FROM sigw_key_providers l
 	JOIN provider_keys p ON p.id = l.provider_key_id
 	JOIN users o ON o.id = p.owner_id
@@ -215,7 +220,6 @@ function toLinked(row: LinkRow): LinkedProviderKey {
 		ownerId: row.owner_id,
 		ownerName: row.owner_name,
 		disabled: row.disabled_at !== null,
-		delegatedOnly: row.delegated_only === 1,
 		linkedAt: row.linked_at,
 	};
 }
@@ -243,6 +247,7 @@ function toSigwKeys(rows: SigwKeyRow[], links: LinkRow[]): SigwKey[] {
 		createdAt: row.created_at,
 		revokedAt: row.revoked_at,
 		deletedAt: row.deleted_at,
+		delegatedOnly: row.delegated_only === 1,
 	}));
 }
 
@@ -302,6 +307,8 @@ export interface SigwKeySettings {
 	allowedModels: string[] | null;
 	monthlyLimitNano: number | null;
 	expiresAt: number | null;
+	/** Org ユーザーを識別する。undefined なら変えない(発行では入れない)。一度入れたら false にはできない */
+	delegatedOnly?: boolean;
 }
 
 function validateSettings(settings: SigwKeySettings): SigwKeySettings {
@@ -373,8 +380,8 @@ export async function createSigwKey(
 		db
 			.prepare(
 				`INSERT INTO sigw_keys (id, created_by, purpose, token_hash, token_hint, allowed_models,
-					monthly_limit_nano_usd, expires_at, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					monthly_limit_nano_usd, expires_at, created_at, updated_at, delegated_only)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.bind(
 				id,
@@ -387,6 +394,7 @@ export async function createSigwKey(
 				settings.expiresAt,
 				now,
 				now,
+				settings.delegatedOnly === true ? 1 : 0,
 			),
 	];
 	for (const apiKey of apiKeys) {
@@ -442,17 +450,24 @@ export async function updateSigwKey(
 	actorId: string,
 	input: SigwKeySettings,
 ): Promise<void> {
-	await requireEditable(db, id, actorId);
+	const key = await requireEditable(db, id, actorId);
 	const settings = validateSettings(input);
+	// Org ユーザーを識別するは、入れられるが外せない
+	if (settings.delegatedOnly === false && key.delegatedOnly) {
+		throw badRequest(
+			"「Org ユーザーを識別する」は、一度入れたら外せません。個人トークンで使うときは、別の sigw キーを発行してください",
+		);
+	}
 	await db
 		.prepare(
-			"UPDATE sigw_keys SET purpose = ?, allowed_models = ?, monthly_limit_nano_usd = ?, expires_at = ?, updated_at = ? WHERE id = ?",
+			"UPDATE sigw_keys SET purpose = ?, allowed_models = ?, monthly_limit_nano_usd = ?, expires_at = ?, delegated_only = ?, updated_at = ? WHERE id = ?",
 		)
 		.bind(
 			settings.purpose,
 			settings.allowedModels ? JSON.stringify(settings.allowedModels) : null,
 			settings.monthlyLimitNano,
 			settings.expiresAt,
+			key.delegatedOnly || settings.delegatedOnly === true ? 1 : 0,
 			Date.now(),
 			id,
 		)

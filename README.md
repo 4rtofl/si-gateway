@@ -18,7 +18,7 @@ Web UI に Discord でログインし、「設定」で名前を付けて個人�
 
 ### 2. キーを用意する
 
-- 「キー」で、目的ごとに sigw キー(`sgk_…`)を発行します。発行するときに、プロバイダごとに API キー(クレジットを買ったプロバイダのキー)を入れます。たとえば Anthropic と OpenRouter のキーを入れると、同じ sigw キーで両方を呼べます。使えるモデル、月の上限額(3人と全プロバイダの合計)、有効期限も決められます。sigw キーは3人とも使えます
+- 「キー」で、目的ごとに sigw キー(`sgk_…`)を発行します。発行するときに、プロバイダごとに API キー(クレジットを買ったプロバイダのキー)を入れます。入力欄の名前を押すと、そのプロバイダの API キーを発行する画面が開きます。たとえば Anthropic と OpenRouter のキーを入れると、同じ sigw キーで両方を呼べます。使えるモデル、月の上限額(3人と全プロバイダの合計)、有効期限も決められます。sigw キーは3人とも使えます
 - API キーは、入れた sigw キーだけで使われます。ほかの sigw キーとは共有しません。登録したあとは、末尾4文字しか表示されません。精算では、API キーを入れた人が払った人になります
 - 発行したあとでも、キーの詳細の画面か CLI で、API キーを登録・差し替え・外すことができます。差し替えたり外したりした前のキーは削除されます
 - 使わなくなった sigw キーは削除できます。入れた API キーも一緒に削除されます。削除は元に戻せませんが、使用量の画面には「目的(削除済み)」の形で名前が残ります。Managed Agents のセッションが動いていても削除できます。そのセッションの料金は、セッションが終わるまで記録し続けます
@@ -53,7 +53,35 @@ export OPENAI_API_KEY=sgk_xxxx.sgu_yyyy
 
 [Bobert](https://github.com/4rtofl/Bobert) は、Service Binding(`entrypoint: "BobertGateway"`)で sigw を呼びます。sigw キー(`sgk_…`)と、利用者の Discord ID(`x-sigw-user`)を渡すので、個人トークンは要りません。呼び出しの一覧には「Bobert」の印が付きます。
 
-API キーを登録するときに「代理専用」にすると、その API キーを使う呼び出しは Bobert からしかできなくなります。同じ sigw キーでも、ほかのプロバイダは、今までどおり個人トークンを付けて呼べます。Bobert のエージェントが、利用者の GitHub のトークンを置くワークスペースのキーは、代理専用にしてください。Bobert は `GET /sigw/key` で、登録する sigw キーで呼べるプロバイダと、キーの末尾4文字を確かめます。詳しくは [docs/design.md](docs/design.md) の「4.5」にあります。
+sigw キーを「Org ユーザーを識別する」にすると、その sigw キーは個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べます。Bobert のエージェントが、利用者の GitHub のトークンを置くワークスペースのキーは、この sigw キーに登録してください。一度入れると外せません。Bobert は `GET /sigw/key` で、登録する sigw キーで呼べるプロバイダと、キーの末尾4文字を確かめます。詳しくは [docs/design.md](docs/design.md) の「4.5」にあります。
+
+### GitHub Actions から使う
+
+Org のリポジトリのワークフローから、「Org ユーザーを識別する」の sigw キーで呼ぶと、ワークフローを動かしたメンバーが利用者になります。個人トークンは要りません。呼び出しの一覧には「GitHub」の印が付きます。
+
+```yaml
+permissions:
+  contents: read
+  id-token: write # OIDC トークンを取るため
+
+jobs:
+  claude:
+    runs-on: ubuntu-latest
+    steps:
+      - id: sigw
+        uses: 4rtofl/si-gateway/github-action@main
+        with:
+          sigw-key: ${{ secrets.SIGW_KEY }} # 「Org ユーザーを識別する」の sigw キー(sgk_…)
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ steps.sigw.outputs.api-key }} # sgk_….sgg_…
+        env:
+          ANTHROPIC_BASE_URL: https://si.sigw.4rtofl.org/anthropic
+```
+
+- Action は、GitHub の OIDC トークンを sigw に送り、6時間使えるトークン(`sgg_…`)と取り替えます。sigw は、GitHub の署名、4rtofl のリポジトリであること、ワークフローを動かした人(`actor_id`)を確かめます
+- GitHub のユーザーとメンバーの対応は、`wrangler.jsonc` の vars の `GITHUB_MEMBERS` に「GitHub のユーザー ID=Discord の ID」で書きます。ここにいない人や bot のワークフローからは呼べません
+- ワークフローの中身は、リポジトリに書き込める人なら誰でも書けます。Bobert の Vault のあるワークスペースのキーを登録した sigw キーは、GitHub Actions で使わないでください。詳しくは [docs/design.md](docs/design.md) の「4.6」にあります
 
 ### 4. 精算
 

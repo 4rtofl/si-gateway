@@ -12,55 +12,49 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { Checkbox, Form, Input, Textarea } from "@/components/ui/form";
 import { Field } from "./field.tsx";
 
-/** 代理専用のチェックボックスの説明。発行の画面と、詳細の画面の登録で同じものを使う */
+/** 「Org ユーザーを識別する」のチェックボックスの説明 */
 export const DELEGATED_ONLY_DESCRIPTION =
-	"Bobert からの呼び出しでだけ使えます。登録したあとは変えられません。";
+	"個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べます。GitHub Actions では、ワークフローを動かした Org のメンバーが利用者になります。一度入れたら外せません。";
 
-/** API キーの入力欄(パスワードの形)と、代理専用のチェックボックス */
+/** API キーの入力欄(パスワードの形)。名前は、プロバイダの API キーを発行する画面へのリンクにする */
 export function ApiKeyInput({
 	label,
+	keysUrl,
 	hint,
 	apiKey,
-	delegatedOnly,
 	onChange,
 	required,
 	placeholder,
 }: {
 	label: string;
+	/** プロバイダの、API キーを発行する画面 */
+	keysUrl?: string;
 	hint: string;
 	placeholder?: string;
 	apiKey: string;
-	delegatedOnly: boolean;
-	onChange: (next: { apiKey: string; delegatedOnly: boolean }) => void;
+	onChange: (apiKey: string) => void;
 	required?: boolean;
 }) {
 	return (
-		<div className="space-y-2">
-			<Field label={label} hint={hint}>
-				{(id) => (
-					<Input
-						id={id}
-						type="password"
-						value={apiKey}
-						onChange={(event) =>
-							onChange({ apiKey: event.target.value, delegatedOnly })
-						}
-						autoComplete="off"
-						showPasswordToggle
-						required={required}
-						placeholder={placeholder}
-					/>
-				)}
-			</Field>
-			<Checkbox
-				checked={delegatedOnly}
-				onChange={(event) =>
-					onChange({ apiKey, delegatedOnly: event.target.checked })
-				}
-				label="代理専用"
-				description={DELEGATED_ONLY_DESCRIPTION}
-			/>
-		</div>
+		<Field
+			label={label}
+			labelHref={keysUrl}
+			labelTitle="API キーを発行する画面を開く"
+			hint={hint}
+		>
+			{(id) => (
+				<Input
+					id={id}
+					type="password"
+					value={apiKey}
+					onChange={(event) => onChange(event.target.value)}
+					autoComplete="off"
+					showPasswordToggle
+					required={required}
+					placeholder={placeholder}
+				/>
+			)}
+		</Field>
 	);
 }
 
@@ -88,17 +82,11 @@ export function SigwKeyForm({
 }) {
 	const { me } = useMe();
 	const toast = useToast();
-	// プロバイダごとの API キー。空のプロバイダは登録しない。
-	// 登録済みのプロバイダの代理専用は、今の値から始める(新しいキーを入れたときだけ使う)
-	const [apiKeys, setApiKeys] = useState<
-		Record<string, { apiKey: string; delegatedOnly: boolean }>
-	>(() =>
-		Object.fromEntries(
-			(initial?.providerKeys ?? []).map((providerKey) => [
-				providerKey.provider,
-				{ apiKey: "", delegatedOnly: providerKey.delegatedOnly },
-			]),
-		),
+	// プロバイダごとの API キー。空のプロバイダは登録しない
+	const [apiKeys, setApiKeys] = useState<Record<string, string>>({});
+	// Org ユーザーを識別する。一度入れたら外せないので、入っていたらチェックボックスを変えられなくする
+	const [delegatedOnly, setDelegatedOnly] = useState(
+		initial?.delegatedOnly ?? false,
 	);
 	const [purpose, setPurpose] = useState(initial?.purpose ?? "");
 	const [models, setModels] = useState(
@@ -115,12 +103,8 @@ export function SigwKeyForm({
 	const submit = async (event: FormEvent) => {
 		event.preventDefault();
 		const entered: SigwKeyApiKeyInput[] = Object.entries(apiKeys)
-			.filter(([, value]) => value.apiKey.trim() !== "")
-			.map(([provider, value]) => ({
-				provider,
-				apiKey: value.apiKey.trim(),
-				delegatedOnly: value.delegatedOnly,
-			}));
+			.filter(([, apiKey]) => apiKey.trim() !== "")
+			.map(([provider, apiKey]) => ({ provider, apiKey: apiKey.trim() }));
 		if (apiKeyMode === "issue" && entered.length === 0) {
 			toast("API キーを1つ以上入れてください。", "error");
 			return;
@@ -133,6 +117,7 @@ export function SigwKeyForm({
 				allowedModels: models.split(/[\s,]+/).filter((value) => value !== ""),
 				monthlyLimitUsd: limit.trim() === "" ? null : Number(limit),
 				expiresOn: expires ? toDateString(expires) : null,
+				delegatedOnly,
 			});
 		} finally {
 			setBusy(false);
@@ -154,6 +139,7 @@ export function SigwKeyForm({
 						<ApiKeyInput
 							key={provider.id}
 							label={`${provider.label} の API キー`}
+							keysUrl={provider.keysUrl}
 							hint={
 								registered
 									? "空のままなら、今のキーを使い続けます。入れると差し替え、今のキーは削除します。"
@@ -164,8 +150,7 @@ export function SigwKeyForm({
 									? `末尾 ${registered.keyLast4}(${registered.ownerName})`
 									: undefined
 							}
-							apiKey={apiKeys[provider.id]?.apiKey ?? ""}
-							delegatedOnly={apiKeys[provider.id]?.delegatedOnly ?? false}
+							apiKey={apiKeys[provider.id] ?? ""}
 							onChange={(next) =>
 								setApiKeys((current) => ({ ...current, [provider.id]: next }))
 							}
@@ -234,6 +219,13 @@ export function SigwKeyForm({
 					</div>
 				)}
 			</Field>
+			<Checkbox
+				checked={delegatedOnly}
+				disabled={initial?.delegatedOnly === true}
+				onChange={(event) => setDelegatedOnly(event.target.checked)}
+				label="Org ユーザーを識別する"
+				description={DELEGATED_ONLY_DESCRIPTION}
+			/>
 			<Button type="submit" isLoading={busy} fullWidth>
 				{submitLabel}
 			</Button>

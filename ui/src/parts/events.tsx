@@ -64,12 +64,17 @@ export function EventsTable({
 			key: "userId",
 			header: "利用者",
 			accessor: (row) => nameOf(row.userId),
-			// Bobert からの代理の呼び出しには印を付ける
+			// Bobert と GitHub Actions からの呼び出しには印を付ける
 			cell: (row) => (
 				<span className="flex items-center gap-1.5">
 					{nameOf(row.userId)}
 					{row.via === "bobert" && (
 						<Badge title="Bobert からの代理の呼び出し">Bobert</Badge>
+					)}
+					{row.via === "github" && (
+						<Badge title="GitHub Actions からの呼び出し(ワークフローを動かしたメンバー)">
+							GitHub
+						</Badge>
 					)}
 				</span>
 			),

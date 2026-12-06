@@ -37,7 +37,7 @@ function ApiKeySheet({
 	onSaved: () => void;
 }) {
 	const toast = useToast();
-	const [value, setValue] = useState({ apiKey: "", delegatedOnly: false });
+	const [apiKey, setApiKey] = useState("");
 	const [busy, setBusy] = useState(false);
 	const submit = async (event: FormEvent) => {
 		event.preventDefault();
@@ -46,10 +46,10 @@ function ApiKeySheet({
 		try {
 			await api(`/sigw-keys/${sigwKeyId}/providers/${provider.id}`, {
 				method: "PUT",
-				body: value,
+				body: { apiKey },
 			});
 			toast("登録しました。反映まで最大30秒かかります。");
-			setValue({ apiKey: "", delegatedOnly: false });
+			setApiKey("");
 			onOpenChange(false);
 			onSaved();
 		} catch (error) {
@@ -63,7 +63,7 @@ function ApiKeySheet({
 			open={provider !== null}
 			onOpenChange={(next) => {
 				onOpenChange(next);
-				if (!next) setValue({ apiKey: "", delegatedOnly: false });
+				if (!next) setApiKey("");
 			}}
 		>
 			<SheetContent>
@@ -73,11 +73,11 @@ function ApiKeySheet({
 				<SheetBody>
 					<Form onSubmit={submit}>
 						<ApiKeyInput
-							label="API キー"
+							label={`${provider?.label ?? ""} の API キー`}
+							keysUrl={provider?.keysUrl}
 							hint="登録したあとは、末尾4文字しか表示しません。"
-							apiKey={value.apiKey}
-							delegatedOnly={value.delegatedOnly}
-							onChange={setValue}
+							apiKey={apiKey}
+							onChange={setApiKey}
 							required
 						/>
 						<Button type="submit" isLoading={busy} fullWidth>
@@ -217,6 +217,14 @@ export function KeyDetailPage() {
 							{data.allowedModels?.join(", ") ?? "制限なし"}
 						</dd>
 					</div>
+					<div>
+						<dt className="text-xs text-[var(--text-muted)]">呼び出し元</dt>
+						<dd className="mt-1">
+							{data.delegatedOnly
+								? "Bobert と GitHub Actions(Org ユーザーを識別する)"
+								: "個人トークンと Bobert"}
+						</dd>
+					</div>
 				</dl>
 			</Section>
 			<Section title="API キー">
@@ -237,7 +245,6 @@ export function KeyDetailPage() {
 											<span className="text-xs text-[var(--text-muted)]">
 												末尾 {providerKey.keyLast4}({providerKey.ownerName})
 											</span>
-											{providerKey.delegatedOnly && <Badge>代理専用</Badge>}
 											{providerKey.disabled && (
 												<Badge tone="danger">無効</Badge>
 											)}

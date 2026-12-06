@@ -20,6 +20,8 @@ export interface ProviderJson {
 	id: ProviderIdJson;
 	label: string;
 	clientBasePath: string;
+	/** プロバイダの、API キーを発行する画面 */
+	keysUrl: string;
 }
 
 export interface MeJson {
@@ -49,7 +51,6 @@ export interface LinkedProviderKeyJson {
 	ownerName: string;
 	/** プロバイダキーが無効。このプロバイダだけ呼べない */
 	disabled: boolean;
-	delegatedOnly: boolean;
 	/** 登録した時刻 */
 	linkedAt: number;
 }
@@ -69,6 +70,8 @@ export interface SigwKeyJson {
 	revokedAt: number | null;
 	/** 削除した時刻。削除したキーは、GET /sigw-keys?includeDeleted=1 でだけ返す */
 	deletedAt: number | null;
+	/** Org ユーザーを識別する(代理専用)。個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べる */
+	delegatedOnly: boolean;
 	/** 呼び出した人が、設定の変更・無効化・削除と、API キーの登録・差し替え・外すをできるか */
 	editable: boolean;
 	/** 今月の使用額(全プロバイダの合計) */
@@ -80,7 +83,7 @@ export interface SigwKeyJson {
 export interface SigwKeyApiKeyInput {
 	provider?: string;
 	apiKey?: string;
-	/** 代理専用。登録したあとは変えられない */
+	/** 前の形の、API キーごとの代理専用。0011 から sigw キーの設定(SigwKeyInput.delegatedOnly)になったので、true なら 400 で断る */
 	delegatedOnly?: boolean;
 }
 
@@ -94,6 +97,8 @@ export interface SigwKeyInput {
 	monthlyLimitUsd: number | null;
 	/** 日本時間の日付(2026-12-31)。null なら期限なし */
 	expiresOn: string | null;
+	/** Org ユーザーを識別する(代理専用)。送らなければ変えない。一度 true にしたら false にはできない */
+	delegatedOnly?: boolean;
 }
 
 export interface UsageSummaryJson {

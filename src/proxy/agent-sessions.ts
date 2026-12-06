@@ -295,7 +295,7 @@ export async function recordCreatedSession(
 		providerKeyId: string;
 		ownerId: string;
 		anthropicBeta: string | null;
-		via: "bobert" | null;
+		via: "bobert" | "github" | null;
 		now: number;
 	},
 ): Promise<void> {
