@@ -1,0 +1,22 @@
+# GitHub Actions から sigw を使うための Action。docs/design.md「4.6 GitHub Actions からの呼び出し」
+# ワークフローの OIDC トークンを sigw のトークン(sgg_…)に取り替え、API キー(sgk_….sgg_…)を出力する。
+# 利用者は、ワークフローを動かした Org のメンバー(OIDC トークンの actor_id)になる。
+# ジョブに permissions: id-token: write が要る。
+name: sigw API key
+description: GitHub Actions の OIDC トークンを sigw のトークンに取り替えて、API キー(sgk_….sgg_…)を出力する
+inputs:
+  sigw-key:
+    description: 「Org ユーザーを識別する」にした sigw キー(sgk_…)。リポジトリか Org の secrets に入れて渡す
+    required: true
+  url:
+    description: sigw の中継のオリジン
+    required: false
+    default: https://si.sigw.4rtofl.org
+outputs:
+  api-key:
+    description: クライアントの API キーに入れる値(sgk_….sgg_…)。6時間か、sigw キーの有効期限まで使える
+  expires-at:
+    description: API キーが使えなくなる時刻(ISO 8601)
+runs:
+  using: node24
+  main: index.mjs

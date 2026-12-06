@@ -45,18 +45,19 @@ async function fakeDb(options: { delegatedOnly: boolean }) {
 		now,
 	);
 	db.rows(
-		"INSERT INTO provider_keys (id, owner_id, provider, label, encrypted_key, key_hint, created_at, delegated_only) VALUES ('pk-1', ?, 'anthropic', 'k', ?, '…key', ?, ?)",
+		"INSERT INTO provider_keys (id, owner_id, provider, label, encrypted_key, key_hint, created_at) VALUES ('pk-1', ?, 'anthropic', 'k', ?, '…key', ?)",
 		OTHER_MEMBER,
 		await encryptText(SECRET, PROVIDER_API_KEY),
 		now,
-		options.delegatedOnly ? 1 : 0,
 	);
+	// delegatedOnly は、sigw キーの「Org ユーザーを識別する」(0011)
 	db.rows(
-		"INSERT INTO sigw_keys (id, created_by, purpose, token_hash, token_hint, created_at, updated_at) VALUES ('key-1', ?, 'Bobert', ?, 'sgk_aaa…aaa', ?, ?)",
+		"INSERT INTO sigw_keys (id, created_by, purpose, token_hash, token_hint, created_at, updated_at, delegated_only) VALUES ('key-1', ?, 'Bobert', ?, 'sgk_aaa…aaa', ?, ?, ?)",
 		MEMBER,
 		await sha256Hex(SIGW_TOKEN),
 		now,
 		now,
+		options.delegatedOnly ? 1 : 0,
 	);
 	db.rows(
 		"INSERT INTO sigw_key_providers (sigw_key_id, provider, provider_key_id, created_at) VALUES ('key-1', 'anthropic', 'pk-1', ?)",
@@ -208,7 +209,7 @@ describe("BobertGateway", () => {
 });
 
 describe("公開の入口", () => {
-	it("代理専用のプロバイダキーにつながる sigw キーは断る", async () => {
+	it("Org ユーザーを識別する sigw キーは、個人トークンでは断る", async () => {
 		const { db } = await fakeDb({ delegatedOnly: true });
 		const response = await handleProxy(
 			messagesRequest({ "x-api-key": `${SIGW_TOKEN}.${PERSONAL_TOKEN}` }),

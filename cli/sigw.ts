@@ -79,12 +79,11 @@ const HELP = `sigw の CLI ${VERSION}
 
   keys                                sigw キーの一覧
   keys show <ID>                      sigw キーの詳細と今月の呼び出し
-  keys create --purpose <目的> [--models a,b] [--limit USD] [--expires YYYY-MM-DD]
+  keys create --purpose <目的> [--models a,b] [--limit USD] [--expires YYYY-MM-DD] [--org-users]
                                       sigw キーを発行する(API キーは、あとで set-provider で登録する)
-  keys update <ID> [--purpose 目的] [--models a,b|""] [--limit USD|""] [--expires YYYY-MM-DD|""]
-  keys set-provider <ID> <プロバイダ> [--delegated-only]
-                                      sigw キーに、そのプロバイダの API キーを登録する(キーは標準入力から読む。登録済みなら差し替える)
-                                      --delegated-only: 代理専用(Bobert からの呼び出しでだけ使える)
+                                      --org-users: Org ユーザーを識別する(個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べる。外せない)
+  keys update <ID> [--purpose 目的] [--models a,b|""] [--limit USD|""] [--expires YYYY-MM-DD|""] [--org-users]
+  keys set-provider <ID> <プロバイダ>  sigw キーに、そのプロバイダの API キーを登録する(キーは標準入力から読む。登録済みなら差し替える)
   keys remove-provider <ID> <プロバイダ> [--yes]
                                       sigw キーから、そのプロバイダの API キーを外して削除する(元には戻せない)
   keys revoke <ID>                    sigw キーを無効にする
@@ -454,6 +453,8 @@ function keyInput(options: Options, base?: SigwKeyJson): SigwKeyInput {
 				: expires === ""
 					? null
 					: expires,
+		// 入れたときだけ送る。送らなければ、サーバーは今の値のままにする(外すことはできない)
+		delegatedOnly: options["org-users"] === true ? true : undefined,
 	};
 }
 
@@ -502,7 +503,7 @@ function printEvents(
 		],
 		events.map((event) => [
 			date(event.createdAt),
-			`${names.get(event.userId) ?? event.userId}${event.via === "bobert" ? "(Bobert)" : ""}`,
+			`${names.get(event.userId) ?? event.userId}${event.via === "bobert" ? "(Bobert)" : event.via === "github" ? "(GitHub)" : ""}`,
 			event.model ?? event.path,
 			event.incomplete ? `${event.status}(途中)` : String(event.status),
 			event.inputTokens,
@@ -565,6 +566,8 @@ async function main(): Promise<void> {
 			"cache-write": { type: "string" },
 			url: { type: "string" },
 			"with-token": { type: "boolean" },
+			"org-users": { type: "boolean" },
+			// 前の形。代理専用は sigw キーの設定(--org-users)になったので、指定されたら断る
 			"delegated-only": { type: "boolean" },
 			"no-browser": { type: "boolean" },
 			yes: { type: "boolean" },
@@ -726,7 +729,7 @@ async function main(): Promise<void> {
 				const key = await call<SigwKeyJson>("GET", `/sigw-keys/${arg1}`);
 				printKeys([key]);
 				console.log(
-					`モデル: ${key.allowedModels?.join(", ") ?? "制限なし"}  トークン: ${key.tokenHint}`,
+					`モデル: ${key.allowedModels?.join(", ") ?? "制限なし"}  トークン: ${key.tokenHint}  呼び出し元: ${key.delegatedOnly ? "Bobert と GitHub Actions(Org ユーザーを識別する)" : "個人トークンと Bobert"}`,
 				);
 				const me = await call<MeJson>("GET", "/me");
 				const events = await call<UsageEventJson[]>(
@@ -755,11 +758,13 @@ async function main(): Promise<void> {
 				return;
 			}
 			if (sub === "set-provider" && arg1 && arg2) {
+				if (values["delegated-only"]) {
+					throw new Error(
+						"--delegated-only はなくなりました。代理専用は sigw キーの設定です。sigw keys update <ID> --org-users で入れてください",
+					);
+				}
 				const apiKey = await prompt(`${arg2} の API キー: `);
-				await call("PUT", `/sigw-keys/${arg1}/providers/${arg2}`, {
-					apiKey,
-					delegatedOnly: values["delegated-only"] === true,
-				});
+				await call("PUT", `/sigw-keys/${arg1}/providers/${arg2}`, { apiKey });
 				console.log("登録しました");
 				return;
 			}

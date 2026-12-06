@@ -2,6 +2,7 @@
  * プロバイダへの中継。docs/design.md「4. 中継」
  * 応答の本文は tee() で2つに分け、片方をそのままクライアントに返し、もう片方から使用量を読む。
  * 公開の入口と、Bobert からの代理の呼び出し(BobertGateway)の両方がここを通る。違うのは利用者の決め方だけ。
+ * 公開の入口では、個人トークン(sgu_…)か、GitHub Actions の OIDC トークンと取り替えたトークン(sgg_…)で利用者を決める。
  */
 
 import { touchAgentSession } from "../db/agent-sessions.ts";
@@ -56,10 +57,19 @@ const DROP_REQUEST_HEADERS = new Set([
 
 /**
  * 呼び出しが届いた入口。
- * - public: 公開の入口(si.sigw.4rtofl.org など)。sgk_….sgu_… で利用者を決める
+ * - public: 公開の入口(si.sigw.4rtofl.org など)。sgk_….sgu_… か sgk_….sgg_…(GitHub Actions)で利用者を決める
  * - bobert: Bobert からの Service Binding(BobertGateway)。sgk_… と x-sigw-user の Discord ID で利用者を決める
  */
 export type ProxyEntry = "public" | "bobert";
+
+/** 誰が利用者を伝えたか。usage_events.via に入れる。null は個人トークン */
+export type Via = "bobert" | "github" | null;
+
+function viaOf(credential: Credential): Via {
+	if ("discordId" in credential) return "bobert";
+	if ("githubToken" in credential) return "github";
+	return null;
+}
 
 type Json = Record<string, unknown>;
 
@@ -217,7 +227,7 @@ function credentialFor(
 			errorResponse(
 				provider,
 				401,
-				"API キーには「sigw キー.個人トークン」(sgk_….sgu_…)を入れてください",
+				"API キーには「sigw キー.個人トークン」(sgk_….sgu_…)を入れてください。GitHub Actions からは「sigw キー.GitHub のトークン」(sgk_….sgg_…)を入れます",
 				"authentication_error",
 			)
 		);
@@ -269,6 +279,7 @@ export async function handleProxy(
 			"permission_error",
 		);
 	}
+	const via = viaOf(credential);
 	const resolved = await resolveCredential(env, ctx, credential, startedAt);
 	const key = resolved.key;
 	if (!key || key.revoked) {
@@ -283,13 +294,25 @@ export async function handleProxy(
 		return errorResponse(
 			provider,
 			401,
-			entry === "public"
-				? "個人トークンが無効です"
-				: "x-sigw-user の利用者は sigw のメンバーではありません",
+			via === "bobert"
+				? "x-sigw-user の利用者は sigw のメンバーではありません"
+				: via === "github"
+					? "GitHub のトークン(sgg_…)が無効か、期限が切れています。ワークフローでもう一度取り替えてください"
+					: "個人トークンが無効です",
 			"authentication_error",
 		);
 	}
-	// パスのプロバイダに結び付いたプロバイダキーを使う。ほかのプロバイダの設定(無効、代理専用)は見ない
+	// Org ユーザーを識別する sigw キーには、Bobert の利用者ごとの Vault があるワークスペースのキーを入れる。
+	// 個人トークンで使えると、ほかの人の Vault を付けたセッションを作れてしまうので断る(docs/design.md 4.5)
+	if (key.delegatedOnly && via === null) {
+		return errorResponse(
+			provider,
+			403,
+			"この sigw キーは「Org ユーザーを識別する」設定なので、個人トークンでは呼べません。Bobert か GitHub Actions から呼んでください",
+			"permission_error",
+		);
+	}
+	// パスのプロバイダに結び付いたプロバイダキーを使う。ほかのプロバイダの設定(無効)は見ない
 	const providerKey = key.providers[provider.id];
 	if (!providerKey) {
 		const linked = PROVIDER_IDS.filter((id) => key.providers[id]);
@@ -306,16 +329,6 @@ export async function handleProxy(
 			401,
 			`この sigw キーの ${provider.label} の API キーは無効になっています`,
 			"authentication_error",
-		);
-	}
-	// 代理専用のプロバイダキーのワークスペースには、Bobert の利用者ごとの Vault がある。
-	// 公開の入口から使えると、ほかの人の Vault を付けたセッションを作れてしまうので断る
-	if (providerKey.delegatedOnly && entry !== "bobert") {
-		return errorResponse(
-			provider,
-			403,
-			`この sigw キーの ${provider.label} の API キーは、Bobert からの代理の呼び出しでしか使えません`,
-			"permission_error",
 		);
 	}
 	if (key.expiresAt !== null && key.expiresAt <= startedAt) {
@@ -373,7 +386,7 @@ export async function handleProxy(
 		requestModel: prepared.model,
 		stream: prepared.stream,
 		startedAt,
-		via: entry === "bobert" ? "bobert" : null,
+		via,
 		createsAgentSession:
 			provider.id === "anthropic" &&
 			request.method === "POST" &&
@@ -485,8 +498,8 @@ interface MeterContext {
 	requestModel: string | null;
 	stream: boolean;
 	startedAt: number;
-	/** 代理の呼び出しなら 'bobert'、公開の入口なら null */
-	via: "bobert" | null;
+	/** Bobert なら 'bobert'、GitHub Actions なら 'github'、個人トークンなら null */
+	via: Via;
 	/** POST /v1/sessions(Managed Agents のセッションを作る) */
 	createsAgentSession: boolean;
 	anthropicBeta: string | null;

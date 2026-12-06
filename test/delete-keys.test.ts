@@ -235,7 +235,7 @@ describe("マイグレーション 0008", () => {
 		const sigwKeys = db.rows("SELECT * FROM sigw_keys");
 		const links = db.rows("SELECT * FROM sigw_key_providers");
 
-		db.migrate();
+		db.migrate({ before: "0009" });
 
 		expect(db.rows("SELECT * FROM provider_keys")).toEqual(
 			providerKeys.map((row) => ({ ...row, deleted_at: null })),

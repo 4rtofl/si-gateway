@@ -266,6 +266,11 @@ function sigwKeySettings(input: SigwKeyInput): SigwKeySettings {
 		allowedModels: models.length > 0 ? models : null,
 		monthlyLimitNano: limit === null ? null : usdToNano(limit),
 		expiresAt,
+		// 送らなかったら(前の CLI など)変えない
+		delegatedOnly:
+			typeof input.delegatedOnly === "boolean"
+				? input.delegatedOnly
+				: undefined,
 	};
 }
 
@@ -288,6 +293,7 @@ route("GET", "/me", async ({ env, user, url }): Promise<MeJson> => {
 			id: provider.id,
 			label: provider.label,
 			clientBasePath: provider.clientBasePath,
+			keysUrl: provider.keysUrl,
 		})),
 		// 手元(localhost)では、手元の Worker をそのまま使う
 		proxyOrigin:

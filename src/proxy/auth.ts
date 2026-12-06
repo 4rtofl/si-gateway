@@ -2,6 +2,7 @@
  * 中継のときの認証。sigw キーと個人トークンから、利用者と、sigw キーに結び付いたプロバイダキーを引く。
  * どのプロバイダキーを使うかは、パスのプロバイダで決める(handler.ts)。
  * Bobert からの代理の呼び出し(BobertGateway)では、個人トークンの代わりに x-sigw-user の Discord ID で利用者を決める。
+ * GitHub Actions からの呼び出しでは、OIDC トークンと取り替えたトークン(sgg_…)で利用者を決める(github.ts)。
  *
  * ストリーミングを速くするため、D1 から読んだ結果を isolate のメモリに置く(stale-while-revalidate)。
  * - 読んでから30秒までは、そのまま使う
@@ -27,10 +28,17 @@ const NEGATIVE_MS = 5_000;
 export const DELEGATED_USER_HEADER = "x-sigw-user";
 
 /**
- * 呼び出しの資格情報。公開の入口では個人トークンで、BobertGateway では Discord ID で利用者を決める
+ * 呼び出しの資格情報。利用者の決め方は3つある。
+ * - personalToken: 公開の入口の sgk_….sgu_…
+ * - githubToken: 公開の入口の sgk_….sgg_…(GitHub Actions。docs/design.md 4.6)
+ * - discordId: BobertGateway の x-sigw-user
  */
-export type Credential =
+export type PublicCredential =
 	| { sigwToken: string; personalToken: string }
+	| { sigwToken: string; githubToken: string };
+
+export type Credential =
+	| PublicCredential
 	| { sigwToken: string; discordId: string };
 
 /** Authorization: Bearer か x-api-key の値を、「.」で区切った部分に分ける */
@@ -41,17 +49,26 @@ function credentialParts(headers: Headers): string[] {
 	return raw ? raw.trim().split(".") : [];
 }
 
-/** ヘッダーから「sgk_….sgu_…」を取り出す。Authorization: Bearer と x-api-key の両方を見る */
-export function parseCredential(
-	headers: Headers,
-): { sigwToken: string; personalToken: string } | null {
+/**
+ * ヘッダーから「sgk_….sgu_…」か「sgk_….sgg_…」を取り出す。Authorization: Bearer と x-api-key の両方を見る。
+ * 両方が付いていたら、個人トークンを使う
+ */
+export function parseCredential(headers: Headers): PublicCredential | null {
 	let sigwToken: string | null = null;
 	let personalToken: string | null = null;
+	let githubToken: string | null = null;
 	for (const part of credentialParts(headers)) {
 		if (part.startsWith("sgk_")) sigwToken = part;
 		else if (part.startsWith("sgu_")) personalToken = part;
+		else if (part.startsWith("sgg_")) githubToken = part;
 	}
-	return sigwToken && personalToken ? { sigwToken, personalToken } : null;
+	if (!sigwToken) {
+		return null;
+	}
+	if (personalToken) {
+		return { sigwToken, personalToken };
+	}
+	return githubToken ? { sigwToken, githubToken } : null;
 }
 
 /**
@@ -78,8 +95,6 @@ export interface ProviderKeyInfo {
 	apiKey: string;
 	/** プロバイダキーが無効。このプロバイダの呼び出しだけを断る */
 	disabled: boolean;
-	/** プロバイダキーが代理専用。公開の入口では使えず、BobertGateway からだけ使える */
-	delegatedOnly: boolean;
 }
 
 export interface KeyInfo {
@@ -92,6 +107,8 @@ export interface KeyInfo {
 	expiresAt: number | null;
 	/** sigw キーが無効になっている */
 	revoked: boolean;
+	/** Org ユーザーを識別する(代理専用)。個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べる */
+	delegatedOnly: boolean;
 }
 
 interface Entry<T> {
@@ -146,6 +163,7 @@ interface KeyRow {
 	monthly_limit_nano_usd: number | null;
 	expires_at: number | null;
 	revoked_at: number | null;
+	delegated_only: number;
 }
 
 interface LinkRow {
@@ -154,21 +172,51 @@ interface LinkRow {
 	owner_id: string;
 	encrypted_key: string;
 	disabled_at: number | null;
-	delegated_only: number;
 }
 
 const KEY_SQL =
-	"SELECT id, purpose, allowed_models, monthly_limit_nano_usd, expires_at, revoked_at FROM sigw_keys WHERE token_hash = ? AND deleted_at IS NULL";
+	"SELECT id, purpose, allowed_models, monthly_limit_nano_usd, expires_at, revoked_at, delegated_only FROM sigw_keys WHERE token_hash = ? AND deleted_at IS NULL";
 
-const LINKS_SQL = `SELECT l.provider, l.provider_key_id, p.owner_id, p.encrypted_key, p.disabled_at, p.delegated_only
+const LINKS_SQL = `SELECT l.provider, l.provider_key_id, p.owner_id, p.encrypted_key, p.disabled_at
 	FROM sigw_key_providers l JOIN provider_keys p ON p.id = l.provider_key_id
 	WHERE l.sigw_key_id = (SELECT id FROM sigw_keys WHERE token_hash = ?) AND p.deleted_at IS NULL`;
 
-/** 利用者の引き方。個人トークンのハッシュか、Discord ID か */
-type UserLookup = { hash: string } | { id: string };
+/**
+ * 利用者の引き方。個人トークンのハッシュか、GitHub のトークンのハッシュか、Discord ID か。
+ * GitHub のトークンは、取り替えたときの sigw キーでだけ使える
+ */
+type UserLookup =
+	| { hash: string }
+	| { githubHash: string; sigwHash: string }
+	| { id: string };
 
 function userCacheKey(lookup: UserLookup): string {
-	return "hash" in lookup ? `hash:${lookup.hash}` : `id:${lookup.id}`;
+	if ("hash" in lookup) return `hash:${lookup.hash}`;
+	if ("githubHash" in lookup)
+		return `github:${lookup.sigwHash}:${lookup.githubHash}`;
+	return `id:${lookup.id}`;
+}
+
+function userStatement(
+	db: D1DatabaseSession,
+	lookup: UserLookup,
+	now: number,
+): D1PreparedStatement {
+	if ("hash" in lookup) {
+		return db
+			.prepare("SELECT user_id AS id FROM personal_tokens WHERE token_hash = ?")
+			.bind(lookup.hash);
+	}
+	if ("githubHash" in lookup) {
+		return db
+			.prepare(
+				`SELECT user_id AS id FROM github_tokens
+				 WHERE token_hash = ? AND expires_at > ?
+					AND sigw_key_id = (SELECT id FROM sigw_keys WHERE token_hash = ?)`,
+			)
+			.bind(lookup.githubHash, now, lookup.sigwHash);
+	}
+	return db.prepare("SELECT id FROM users WHERE id = ?").bind(lookup.id);
 }
 
 /** D1 から、sigw キー・利用者・今月の使用額を1回の往復で読む */
@@ -177,19 +225,14 @@ async function load(
 	sigwHash: string,
 	lookup: UserLookup,
 	month: string,
+	now: number,
 ): Promise<LoadResult> {
 	// 読み取りだけなので、最寄りのレプリカから読んでよい
 	const db = env.DB.withSession("first-unconstrained");
 	const [keyResult, linkResult, userResult, spendResult] = await db.batch([
 		db.prepare(KEY_SQL).bind(sigwHash),
 		db.prepare(LINKS_SQL).bind(sigwHash),
-		"hash" in lookup
-			? db
-					.prepare(
-						"SELECT user_id AS id FROM personal_tokens WHERE token_hash = ?",
-					)
-					.bind(lookup.hash)
-			: db.prepare("SELECT id FROM users WHERE id = ?").bind(lookup.id),
+		userStatement(db, lookup, now),
 		db
 			.prepare(
 				`SELECT COALESCE(SUM(cost_nano_usd), 0) AS cost FROM usage_events
@@ -214,7 +257,6 @@ async function load(
 					link.encrypted_key,
 				),
 				disabled: link.disabled_at !== null,
-				delegatedOnly: link.delegated_only === 1,
 			};
 		}
 		key = {
@@ -225,6 +267,7 @@ async function load(
 			monthlyLimitNano: row.monthly_limit_nano_usd,
 			expiresAt: row.expires_at,
 			revoked: row.revoked_at !== null,
+			delegatedOnly: row.delegated_only === 1,
 		};
 	}
 	return { key, userId: user?.id ?? null, spend };
@@ -263,14 +306,13 @@ export async function resolveCredential(
 	credential: Credential,
 	now = Date.now(),
 ): Promise<Resolved> {
-	const [sigwHash, user] = await Promise.all([
-		sha256Hex(credential.sigwToken),
+	const sigwHash = await sha256Hex(credential.sigwToken);
+	const user: UserLookup =
 		"personalToken" in credential
-			? sha256Hex(credential.personalToken).then(
-					(hash): UserLookup => ({ hash }),
-				)
-			: Promise.resolve<UserLookup>({ id: credential.discordId }),
-	]);
+			? { hash: await sha256Hex(credential.personalToken) }
+			: "githubToken" in credential
+				? { githubHash: await sha256Hex(credential.githubToken), sigwHash }
+				: { id: credential.discordId };
 	const userKey = userCacheKey(user);
 	const month = monthOf(now);
 	const keyEntry = keyCache.get(sigwHash);
@@ -293,7 +335,7 @@ export async function resolveCredential(
 			userEntry.refreshing = true;
 			if (spendEntry) spendEntry.refreshing = true;
 			ctx.waitUntil(
-				load(env, sigwHash, user, month)
+				load(env, sigwHash, user, month, Date.now())
 					.then((result) => store(sigwHash, userKey, month, result, Date.now()))
 					.catch((error) => {
 						keyEntry.refreshing = false;
@@ -311,7 +353,7 @@ export async function resolveCredential(
 		};
 	}
 
-	const result = await load(env, sigwHash, user, month);
+	const result = await load(env, sigwHash, user, month, now);
 	store(sigwHash, userKey, month, result, now);
 	return {
 		key: result.key,

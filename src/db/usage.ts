@@ -27,8 +27,8 @@ export interface UsageEventInput {
 	durationMs: number;
 	upstreamRequestId: string | null;
 	error: string | null;
-	/** 代理の呼び出し(BobertGateway)なら 'bobert'、公開の入口なら null */
-	via: "bobert" | null;
+	/** 誰が利用者を伝えたか。Bobert(BobertGateway)なら 'bobert'、GitHub Actions(sgg_…)なら 'github'、個人トークンなら null */
+	via: "bobert" | "github" | null;
 }
 
 export async function insertUsageEvent(

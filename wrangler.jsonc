@@ -50,7 +50,13 @@
 		"DAICHOO_REPOSITORY": "4rtofl/Daichoo",
 		"DAICHOO_BRANCH": "main",
 		// 台帳にコミットする GitHub App の Client ID。Daichoo の App をそのまま使うときは、Daichoo の wrangler.jsonc と同じ値
-		"GITHUB_APP_CLIENT_ID": "Iv23liUcIsfP5k8hGW1s"
+		"GITHUB_APP_CLIENT_ID": "Iv23liUcIsfP5k8hGW1s",
+		// GitHub Actions からの呼び出し(docs/design.md 4.6)。OIDC トークンを受け付けるリポジトリの持ち主(4rtofl)の ID。
+		// gh api orgs/4rtofl --jq .id で分かる
+		"GITHUB_OIDC_OWNER_ID": "338377614",
+		// GitHub のユーザーと、sigw のメンバー(Discord の ID)の対応。「GitHub のユーザー ID=Discord の ID」をカンマで区切る。
+		// GitHub のユーザー ID は gh api users/<ユーザー名> --jq .id で分かる。ここにいない人のワークフローからは呼べない
+		"GITHUB_MEMBERS": ""
 	},
 	// 値は .dev.vars に書く(.dev.vars.example を参照)。本番は「pnpm exec wrangler secret put <名前>」で入れる
 	"secrets": {

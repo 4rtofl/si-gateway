@@ -24,7 +24,7 @@ export interface AgentSession {
 	model: string | null;
 	anthropicBeta: string | null;
 	/** セッションを作ったリクエストの入口。代理の呼び出し(BobertGateway)なら 'bobert'、公開の入口なら null */
-	via: "bobert" | null;
+	via: "bobert" | "github" | null;
 	createdAt: number;
 	totals: SessionTotals;
 	revision: string | null;
@@ -84,7 +84,7 @@ function fromRow(row: Row): AgentSession {
 		ownerId: row.owner_id,
 		model: row.model,
 		anthropicBeta: row.anthropic_beta,
-		via: row.via === "bobert" ? "bobert" : null,
+		via: row.via === "bobert" || row.via === "github" ? row.via : null,
 		createdAt: row.created_at,
 		totals: {
 			inputTokens: row.input_tokens,
@@ -110,7 +110,7 @@ export interface NewAgentSession {
 	ownerId: string;
 	model: string | null;
 	anthropicBeta: string | null;
-	via: "bobert" | null;
+	via: "bobert" | "github" | null;
 	status: string | null;
 	createdAt: number;
 }

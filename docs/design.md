@@ -20,10 +20,12 @@ sigw は、Org のメンバー3人で LLM のクレジットを分け合うた�
 ```
 クライアント(SDK、Claude Code など)           Bobert(Discord の bot の Worker)
    │  Authorization: Bearer sgk_….sgu_…          │  Service Binding(entrypoint: BobertGateway)
+   │  GitHub Actions は sgk_….sgg_…(4.6)         │
    ▼                                              ▼  x-api-key: sgk_…、x-sigw-user: Discord ID
 Cloudflare Worker「sigw」(Web UI・API は portal.sigw.4rtofl.org、中継は si.sigw.4rtofl.org、
                          CLI のインストールスクリプトは cli.sigw.4rtofl.org)
    ├─ /openai/*  /anthropic/*  /xai/*  /openrouter/*  /typesafe/*   … 中継(src/proxy/)
+   ├─ /sigw/github/token                                            … GitHub Actions の OIDC トークンの取り替え(src/proxy/github.ts)
    ├─ /api/*                                                        … Web UI と CLI が使う JSON API(src/api/)
    ├─ /auth/*                                                       … Discord OAuth(src/web/auth.ts)
    ├─ それ以外                                                      … Web UI(ui/ をビルドしたもの。Static Assets が返す)
@@ -39,14 +41,15 @@ Cloudflare Worker「sigw」(Web UI・API は portal.sigw.4rtofl.org、中継は 
 
 ## 3. キーの種類
 
-sigw には4種類のキーと資格情報があります。
+sigw には5種類のキーと資格情報があります。
 
-| 名前           | 形              | 何に使うか                                       | 誰が持つか                                           |
-| -------------- | --------------- | ------------------------------------------------ | ---------------------------------------------------- |
-| プロバイダキー | `sk-…` など     | プロバイダの本物のキー。sigw の中だけで使う      | 購入者が sigw キーに登録する。登録後は誰にも見えない |
-| sigw キー      | `sgk_` + 32文字 | 「どのプロバイダキーを、何の目的で使うか」を表す | 利用者が自分で発行する。3人全員が使える              |
-| 個人トークン   | `sgu_` + 32文字 | 「誰が使ったか」を表す                           | 1人がいくつでも、名前を付けて発行できる(3.4)         |
-| CLI トークン   | `sgc_` + 32文字 | CLI から管理 API を使う                          | 1人がいくつでも発行できる                            |
+| 名前              | 形              | 何に使うか                                       | 誰が持つか                                           |
+| ----------------- | --------------- | ------------------------------------------------ | ---------------------------------------------------- |
+| プロバイダキー    | `sk-…` など     | プロバイダの本物のキー。sigw の中だけで使う      | 購入者が sigw キーに登録する。登録後は誰にも見えない |
+| sigw キー         | `sgk_` + 32文字 | 「どのプロバイダキーを、何の目的で使うか」を表す | 利用者が自分で発行する。3人全員が使える              |
+| 個人トークン      | `sgu_` + 32文字 | 「誰が使ったか」を表す                           | 1人がいくつでも、名前を付けて発行できる(3.4)         |
+| CLI トークン      | `sgc_` + 32文字 | CLI から管理 API を使う                          | 1人がいくつでも発行できる                            |
+| GitHub のトークン | `sgg_` + 32文字 | GitHub Actions で「誰が使ったか」を表す(4.6)     | ワークフローが OIDC トークンと取り替える。6時間まで  |
 
 Web UI と CLI では、プロバイダキーを「API キー」と呼びます。API キーは sigw キーごとに登録し、ほかの sigw キーとは共有しません(3.2)。
 
@@ -62,23 +65,25 @@ sgk_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.sgu_yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 - `Authorization: Bearer …` と `x-api-key: …` のどちらでも受け付ける。Anthropic の SDK は `x-api-key` を、OpenAI の SDK は `Authorization` を使うため
 - sigw キーだけ、または個人トークンだけでは呼び出せない。必ず利用者が決まる
 - DB にはどちらもハッシュ(SHA-256)だけを保存する。発行したときに一度だけ画面に出す
-- Bobert からの代理の呼び出しだけは、個人トークンを使わない(4.5)
+- Bobert からの代理の呼び出しは、個人トークンを使わない(4.5)
+- GitHub Actions からは、個人トークンの代わりに GitHub のトークン(`sgg_…`)を `.` でつなぐ(4.6)
 
 ### 3.2 sigw キーの設定
 
-| 設定            | 中身                                                                                    |
-| --------------- | --------------------------------------------------------------------------------------- |
-| API キー        | 中継に使うプロバイダキー。プロバイダごとに1つまで。発行後も登録・差し替え・外すができる |
-| 目的            | 自由な名前(例「記事要約バッチ」)                                                        |
-| 使えるモデル    | 空なら制限なし。`*` を使ったパターンを並べられる(例 `claude-sonnet-*`)                  |
-| 月の上限額(USD) | 3人と、全プロバイダの合計。日本時間の月ごとに数える。空なら上限なし                     |
-| 有効期限        | この時刻を過ぎると使えない。空なら期限なし                                              |
+| 設定                   | 中身                                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------------------- |
+| API キー               | 中継に使うプロバイダキー。プロバイダごとに1つまで。発行後も登録・差し替え・外すができる     |
+| 目的                   | 自由な名前(例「記事要約バッチ」)                                                            |
+| 使えるモデル           | 空なら制限なし。`*` を使ったパターンを並べられる(例 `claude-sonnet-*`)                      |
+| 月の上限額(USD)        | 3人と、全プロバイダの合計。日本時間の月ごとに数える。空なら上限なし                         |
+| 有効期限               | この時刻を過ぎると使えない。空なら期限なし                                                  |
+| Org ユーザーを識別する | 入れると、個人トークンでは呼べず、Bobert(4.5)と GitHub Actions(4.6)からだけ呼べる。外せない |
 
 - 使えるモデルの制限と有効期限は、sigw キーごとに1つ。どのプロバイダの呼び出しにも同じ設定が効く
 - 発行は誰でもできる。Web UI では、発行するときに API キーを1つ以上入れる。API(と CLI の `sigw keys create`)は API キーなしでも発行でき、あとから登録する
 - API キーは、登録した sigw キーだけのもの。API キーを貼り付けるたびに `provider_keys` に新しい行を作り、その sigw キーにだけ結び付ける(`sigw_key_providers`)。名前(`label`)には sigw キーの目的を入れる。画面には出さない
 - API キーを登録した人が、そのキーの所有者になる。精算では、所有者がおごった人になる(6)
-- 代理専用(4.5)は、API キーを登録するときに決める。登録したあとは変えられない
+- 「Org ユーザーを識別する」(`sigw_keys.delegated_only`。API では `delegatedOnly`)は、sigw キーの設定。発行のときにも、あとからの変更でも入れられるが、外せない(4.5)。0011 より前は API キーごとの「代理専用」だった
 - 次のことができるのは、sigw キーを発行した人と、その sigw キーに API キーを登録した人(`canEditSigwKey`。API の応答の `editable`)
   - 設定の変更、無効化、削除
   - API キーの登録、差し替え、外す。無効にした sigw キーでは、どれもできない
@@ -88,11 +93,16 @@ sgk_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.sgu_yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 
 API は次のとおりです。キーそのものは返さず、末尾4文字(`keyLast4`)だけを返します。
 
-| API                                             | 中身                                                                                                                       |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `POST /api/sigw-keys`                           | 発行。`apiKeys: [{ provider, apiKey, delegatedOnly }]` で API キーも登録する。前の CLI の形(`providerKeyIds`)は 400 で断る |
-| `PUT /api/sigw-keys/:id/providers/:provider`    | そのプロバイダの API キーを登録する(本文は `apiKey` と `delegatedOnly`)。登録済みなら差し替える                            |
-| `DELETE /api/sigw-keys/:id/providers/:provider` | そのプロバイダの API キーを外して削除する。登録していなければ何もしない                                                    |
+| API                                             | 中身                                                                                                                                                   |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /api/sigw-keys`                           | 発行。`apiKeys: [{ provider, apiKey }]` で API キーも登録する。`delegatedOnly` で Org ユーザーを識別する。前の CLI の形(`providerKeyIds`)は 400 で断る |
+| `PATCH /api/sigw-keys/:id`                      | 設定の変更。`delegatedOnly` を送らなければ変えない。`true` にしたキーに `false` を送ると 400                                                           |
+| `PUT /api/sigw-keys/:id/providers/:provider`    | そのプロバイダの API キーを登録する(本文は `apiKey`)。登録済みなら差し替える                                                                           |
+| `DELETE /api/sigw-keys/:id/providers/:provider` | そのプロバイダの API キーを外して削除する。登録していなければ何もしない                                                                                |
+
+API キーごとの `delegatedOnly: true`(0011 より前の CLI の `--delegated-only`)は、400 で断ります。黙って無視すると、Bobert の Vault のあるワークスペースのキーを、個人トークンで使えるキーとして登録してしまうためです。
+
+Web UI では、API キーの入力欄の名前(「Anthropic の API キー」など)を、そのプロバイダの API キーを発行する画面へのリンクにしています(`ProviderSpec.keysUrl`。`GET /api/me` の `providers[].keysUrl`)。
 
 前のプロバイダキーの API(`/api/provider-keys*`)と、プロバイダキーを足し外しする API(`/api/sigw-keys/:id/provider-keys*`)は、0009 でなくしました。前の CLI からは使えないので、`sigw update` で最新の版にします。
 
@@ -157,9 +167,9 @@ API は、sigw キーの削除が `POST /api/sigw-keys/:id/delete` です。`DEL
 
 ### 4.2 1回の呼び出しの流れ
 
-1. ヘッダーから sigw キーと個人トークンを取り出し、それぞれのハッシュを計算する
+1. ヘッダーから sigw キーと個人トークン(か GitHub のトークン)を取り出し、それぞれのハッシュを計算する
 2. sigw キーの設定、結び付いたプロバイダキー(復号済み)、個人トークンの持ち主、今月の使用額を、**isolate のメモリのキャッシュ**から引く。なければ D1 から読む(読み取りはレプリカで足りるので、D1 の Sessions API で最寄りから読む)
-3. パスのプロバイダ(`/anthropic` など)に結び付いたプロバイダキーを選ぶ。結び付いていなければ 400 で断り、この sigw キーで呼べるプロバイダを伝える。そのプロバイダキーが無効なら 401 で、代理専用で公開の入口から呼ばれたなら 403 で断る。ほかのプロバイダのプロバイダキーの状態は見ない
+3. sigw キーが「Org ユーザーを識別する」で、個人トークンで呼ばれたなら 403 で断る。パスのプロバイダ(`/anthropic` など)に結び付いたプロバイダキーを選ぶ。結び付いていなければ 400 で断り、この sigw キーで呼べるプロバイダを伝える。そのプロバイダキーが無効なら 401 で断る。ほかのプロバイダのプロバイダキーの状態は見ない
 4. 有効期限、上限額、モデルの制限を確かめる。だめならプロバイダと同じ形のエラーを返す(OpenAI・xAI・OpenRouter は `{"error": {"message", "type", "code"}}`、Anthropic は `{"type": "error", "error": {"type", "message"}}`、TypeSafe は `{"detail": "…"}`)
 5. リクエストを転送する。本文に手を入れるのは次の場合だけ
    - OpenAI・xAI の `/chat/completions` で `stream: true` のとき、`stream_options.include_usage = true` を足す(最後のチャンクで使用量を受け取るため)
@@ -174,6 +184,7 @@ API は、sigw キーの削除が `POST /api/sigw-keys/:id/delete` です。`DEL
 | -------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------- |
 | sigw キーと API キーの設定 | 30秒       | 無効化や削除、設定の変更、API キーの登録・差し替え・外すが、ほかの isolate に届くまで最大30秒かかる               |
 | 個人トークン               | 30秒       | 発行し直した古いトークンや、削除したトークンが、最大30秒使える                                                    |
+| GitHub のトークン          | 30秒       | 期限が切れたトークンが、最大30秒使える                                                                            |
 | 今月の使用額               | 30秒       | 同じ isolate の中では、呼び出しのたびに使用額を足していく。上限額は、最大でおよそ30秒分の使用だけ超えることがある |
 
 30秒を過ぎた値は、手元の値で応答しながら裏で D1 から読み直します(stale-while-revalidate)。10分を過ぎた値は使わず、読み直すのを待ちます。見つからなかった結果は5秒だけ覚えておくので、発行したばかりのキーはすぐに使えます。
@@ -223,17 +234,44 @@ Bobert は、登録する sigw キーを確かめ、モデルのメニューを�
 ```
 
 - `last4` は sigw キーの末尾4文字
-- `providers` は、結び付いたプロバイダキーのうち、無効になっていないもののプロバイダ。並びは openai、anthropic、xai、openrouter、typesafe の順。代理専用のプロバイダキーも入る(`BobertGateway` からは使えるため)
+- `providers` は、結び付いたプロバイダキーのうち、無効になっていないもののプロバイダ。並びは openai、anthropic、xai、openrouter、typesafe の順。「Org ユーザーを識別する」の sigw キーでも同じ(`BobertGateway` からは使えるため)
 - プロバイダキーそのものと、その末尾4文字は返さない
 - sigw キーがない、無効にした、削除した、有効期限が切れたときは、401 で `{"error": {"type": "authentication_error", "message": "[sigw] …"}}` を返す。メンバーでない `x-sigw-user` も同じ形の 401 にする
 - キャッシュを使わず、D1 から読む。そのため、中継(最大30秒のキャッシュ)より先に、変更が見える
 - 公開の入口では、どのドメインでも 404 にする
 
-#### 代理専用のプロバイダキー
+#### Org ユーザーを識別する sigw キー(代理専用)
 
-プロバイダキーは、登録するときに「代理専用」にできます(`provider_keys.delegated_only`)。代理専用のプロバイダキーを使う呼び出しは、公開の入口(`sgk_….sgu_…`)では 403 で断り、`BobertGateway` からだけ使えます。同じ sigw キーでも、ほかのプロバイダのプロバイダキーが代理専用でなければ、そのプロバイダは公開の入口から呼べます。登録したあとは変えられません。
+sigw キーは「Org ユーザーを識別する」にできます(`sigw_keys.delegated_only`)。この sigw キーは、個人トークン(`sgk_….sgu_…`)では 403 で断り、利用者を呼び出し元が伝える `BobertGateway`(4.5)と GitHub Actions(4.6)からだけ使えます。どのプロバイダの呼び出しでも同じです。発行のときにも、あとからでも入れられますが、外せません。Bobert は、この設定がない sigw キーも今までどおり使えます。
 
-代理専用にする理由は、Bobert の Managed Agents が、利用者ごとの Vault(GitHub のトークン)をそのワークスペースに置くためです。同じワークスペースのキーを公開の入口から使えると、メンバーがほかの人の Vault を付けたセッションを作れてしまいます。そのため、Anthropic では、キーの持ち主が Bobert 専用のワークスペースを作り、そこで発行したキーを代理専用として登録します。
+この設定がある理由は、Bobert の Managed Agents が、利用者ごとの Vault(GitHub のトークン)をそのワークスペースに置くためです。同じワークスペースのキーを個人トークンで使えると、メンバーがほかの人の Vault を付けたセッションを作れてしまいます。そのため、Anthropic では、キーの持ち主が Bobert 専用のワークスペースを作り、そこで発行したキーをこの sigw キーに登録します。
+
+GitHub Actions のワークフローは、リポジトリに書き込める人なら誰でも中身を書けます。そのため、Vault のあるワークスペースのキーを登録した sigw キーを GitHub Actions で使うと、ワークフローの中でほかの人の Vault を付けたセッションを作れます。Bobert 用のキーと GitHub Actions 用のキーは、分けておくことを勧めます。
+
+0011 より前は、API キー(プロバイダキー)ごとの「代理専用」(`provider_keys.delegated_only`)でした。0011 で、代理専用の API キーを1つでも登録していた sigw キーを、sigw キーごと「Org ユーザーを識別する」にしました。そうした sigw キーでは、代理専用でなかったほかのプロバイダも、個人トークンでは呼べなくなります。`provider_keys.delegated_only` は、0011 からは使いません。
+
+### 4.6 GitHub Actions からの呼び出し
+
+Org のリポジトリの GitHub Actions(Claude Code の Action など)から、「Org ユーザーを識別する」の sigw キーで呼ぶと、ワークフローを動かしたメンバーを利用者として記録します。メンバーは個人トークンを secrets に置かなくて済み、誰が使ったかも分かります。
+
+1. ワークフローが、GitHub の OIDC トークン(audience は `sigw`)を取る。ジョブに `permissions: id-token: write` が要る
+2. `POST /sigw/github/token` に、sigw キー(`Authorization: Bearer sgk_…` か `x-api-key`)と、本文 `{"idToken": "…"}` を送る。公開の入口の、どのドメインでも受け付ける
+3. sigw は次を確かめ、GitHub のトークン(`sgg_…`)を発行する。ハッシュだけを `github_tokens` に保存する
+   - sigw キーが有効で、「Org ユーザーを識別する」になっている。なっていなければ 403
+   - OIDC トークンの署名が GitHub の鍵(`https://token.actions.githubusercontent.com/.well-known/jwks`)で正しく、`iss` が `https://token.actions.githubusercontent.com`、`aud` が `sigw`、期限内(`exp`、`nbf`。ずれは60秒まで見逃す)。だめなら 401
+   - `repository_owner_id` が vars の `GITHUB_OIDC_OWNER_ID`(4rtofl の ID)。違えば 403
+   - `actor_id`(ワークフローを動かした人)が vars の `GITHUB_MEMBERS` にあり、その Discord ID が `users` にいる。いなければ 403
+4. 200 で `{"token": "sgg_…", "expiresAt": …, "userId": "…", "userName": "…"}` を返す。期限は6時間(GitHub のホストのランナーでジョブが動ける最長の時間)で、sigw キーの有効期限より後にはしない
+5. ワークフローは、API キーに `sgk_….sgg_…` を入れて、公開の入口から呼ぶ。`usage_events.via` に `github` を入れ、Web UI と CLI の呼び出しの一覧で「GitHub」の印を出す
+
+- GitHub のトークンは、取り替えたときの sigw キーとでだけ使える。期限が切れたら 401 で断る
+- OIDC トークンは数分で切れるので、そのまま API キーには使わない。長いジョブでも切れないよう、取り替える
+- GitHub の鍵は1時間覚えておく。知らない `kid` が来たら、1分に1回まで読み直す
+- 取り替えたトークンの行には、GitHub のユーザー名と ID、リポジトリ、`run_id`、`workflow_ref` も残す。期限が切れてから30日たった行は、毎日の Cron で消す
+- `GITHUB_MEMBERS` は「GitHub のユーザー ID=Discord の ID」をカンマで区切って並べる。GitHub のユーザー ID は `gh api users/<ユーザー名> --jq .id` で分かる。ユーザー名ではなく ID で結び付けるのは、名前を変えても結び付きが切れないようにするため
+- Org の誰が `actor` になるかは GitHub が決める(Pull Request を開いた人、コメントした人、ワークフローを手で動かした人など)。Dependabot などの bot は `GITHUB_MEMBERS` にいないので、呼べない
+
+取り替えは、このリポジトリの `github-action/`(`uses: 4rtofl/si-gateway/github-action@main`)がする。出力の `api-key` を、クライアントの API キーに渡す。
 
 ## 5. 使用量と料金
 
@@ -391,8 +429,9 @@ sigw settle preview 2026-11
 | `personal_tokens`    | 個人トークン。持ち主、名前、トークンのハッシュ、見分け用の短い文字列                                                                                                |
 | `sessions`           | Web UI のセッションと CLI トークン(どちらもハッシュ)                                                                                                                |
 | `cli_logins`         | CLI のブラウザでのログインの途中の状態(device code のハッシュ、確認用のコード)                                                                                      |
-| `provider_keys`      | プロバイダ、所有者、暗号化したキー(AES-GCM)、末尾4文字、代理専用かどうか、削除した時刻                                                                              |
-| `sigw_keys`          | 目的、トークンのハッシュ、制限、無効化した時刻、削除した時刻                                                                                                        |
+| `github_tokens`      | GitHub Actions の OIDC トークンと取り替えたトークン(4.6)。ハッシュ、sigw キー、利用者、GitHub のユーザー、リポジトリ、期限                                          |
+| `provider_keys`      | プロバイダ、所有者、暗号化したキー(AES-GCM)、末尾4文字、削除した時刻。`delegated_only` は 0011 から使わない                                                         |
+| `sigw_keys`          | 目的、トークンのハッシュ、制限、Org ユーザーを識別するか(`delegated_only`)、無効化した時刻、削除した時刻                                                            |
 | `sigw_key_providers` | sigw キーとプロバイダキーの結び付き。主キーは sigw キーとプロバイダの組で、プロバイダごとに1つまで。0009 からは、プロバイダキー1つを1つの sigw キーにだけ結び付ける |
 | `usage_events`       | 呼び出し1回が1行。利用者、sigw キー、使ったプロバイダキーと所有者、モデル、トークン数、料金、状態、所要時間、入口(`via`)                                            |
 | `agent_sessions`     | Managed Agents のセッション。作った利用者と sigw キー、入口(`via`)、前回読んだ usage の累計、読むのをやめた時刻                                                     |
@@ -406,6 +445,8 @@ sigw settle preview 2026-11
 
 `0008` で、`provider_keys` と `sigw_keys` に `deleted_at` を足しました(3.3)。列を足すだけで、表は作り直していません。`encrypted_key` と `token_hash` は NOT NULL のままなので、削除するときは空の文字列や `deleted:…` の値を入れます。
 
+`0011` で、「代理専用」を API キーごとから sigw キーごと(「Org ユーザーを識別する」)に移し、`github_tokens` を足しました(4.5、4.6)。
+
 `0009` で、API キーを sigw キーごとに登録する形にしました(3.2)。表は変えていません。削除した sigw キーの結び付きを消し、どの sigw キーにも結び付いていないプロバイダキーを、3.3 と同じ形で削除しています。動いている Managed Agents のセッションのキーは、暗号化したキーを残し、セッションが終わってから Cron が消します。2つ以上の sigw キーに結び付いたプロバイダキーは、そのまま残しています。
 
 ## 10. 安全のための決めごと
@@ -414,7 +455,8 @@ sigw settle preview 2026-11
 - トークンはハッシュだけを保存する。いずれも 190 ビット程度の乱数なので、ソルトなしの SHA-256 で足りる
 - 中継の転送先は、手元での確認のときだけ `UPSTREAM_OVERRIDE`(JSON)で差し替えられる。本番では設定しない
 - 中継するとき、クライアントの `Authorization`、`x-api-key`、`x-sigw-user`、`Cookie`、Cloudflare が足したヘッダーは転送しない
-- Bobert が利用者を名乗れるのは、Service Binding の `BobertGateway` だけ。代理専用のプロバイダキーは、公開の入口では使えない(4.5)
+- Bobert が利用者を名乗れるのは、Service Binding の `BobertGateway` だけ。「Org ユーザーを識別する」の sigw キーは、個人トークンでは使えない(4.5)
+- GitHub Actions の利用者は、GitHub が署名した OIDC トークンの `actor_id` だけで決める。Org のリポジトリ(`repository_owner_id`)のものしか受け付けない(4.6)
 - `GET /sigw/key` は、呼べるプロバイダの一覧と sigw キーの末尾4文字だけを返す。プロバイダキーの中身は返さない(4.5)
 
 ## 11. 割り切っていること

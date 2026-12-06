@@ -249,6 +249,11 @@ export function KeysPage() {
 												{key.purpose}
 											</Link>
 											<Badge tone={state.tone}>{state.label}</Badge>
+											{key.delegatedOnly && (
+												<Badge title="個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べます">
+													Org ユーザーを識別
+												</Badge>
+											)}
 										</div>
 										<p className="text-xs text-[var(--text-muted)]">
 											{linkedProviderKeysText(key, providerLabel)}

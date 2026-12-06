@@ -8,6 +8,7 @@
  * CLI_HOST(cli.sigw.4rtofl.org)では、CLI のインストールスクリプトだけを配る(src/web/cli-dist.ts)。
  * 名前付きのエントリポイント BobertGateway は、Bobert からの Service Binding だけが呼べる代理の入口(src/proxy/bobert.ts)。
  * /sigw/key は BobertGateway でだけ答え、ここ(公開の入口)では 404 にする。
+ * /sigw/github/token は、GitHub Actions の OIDC トークンを sigw のトークン(sgg_…)に取り替える(src/proxy/github.ts)。
  */
 
 import { WorkerEntrypoint } from "cloudflare:workers";
@@ -18,6 +19,11 @@ import { jstDayAndHour, monthOf, previousMonth } from "./lib/time.ts";
 import { repriceUnpriced, syncLiteLlmPrices } from "./pricing/store.ts";
 import { pollAgentSessions } from "./proxy/agent-sessions.ts";
 import { handleBobertRequest, SIGW_KEY_PATH } from "./proxy/bobert.ts";
+import {
+	GITHUB_TOKEN_PATH,
+	handleGithubToken,
+	purgeExpiredGithubTokens,
+} from "./proxy/github.ts";
 import { handleProxy, upstreamOrigin } from "./proxy/handler.ts";
 import { matchProviderPath, PROVIDERS } from "./proxy/providers.ts";
 import { getSettlement, runSettlement } from "./settle/run.ts";
@@ -33,6 +39,10 @@ export default {
 		// sigw キーの問い合わせは BobertGateway だけのもの。公開の入口では、Web UI の画面も返さずに 404 にする
 		if (url.pathname === SIGW_KEY_PATH) {
 			return Response.json({ error: "見つかりません" }, { status: 404 });
+		}
+		// GitHub Actions の OIDC トークンの取り替えは、中継と同じく、どのドメインでも受け付ける
+		if (url.pathname === GITHUB_TOKEN_PATH) {
+			return handleGithubToken(request, env);
 		}
 		const provider = matchProviderPath(url.pathname);
 		if (provider) {
@@ -140,6 +150,11 @@ export async function runScheduled(env: Env, now: number): Promise<void> {
 			console.error("価格表を同期できませんでした", error);
 		}
 		await purgeExpiredSessions(env.DB, now);
+		try {
+			await purgeExpiredGithubTokens(env.DB, now);
+		} catch (error) {
+			console.error("期限の切れた GitHub のトークンを消せませんでした", error);
+		}
 	}
 	if (day === 1) {
 		const month = previousMonth(monthOf(now));

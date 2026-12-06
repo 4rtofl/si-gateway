@@ -23,6 +23,8 @@ export function randomBase62(length: number): string {
 export const TOKEN_PREFIX = {
 	sigwKey: "sgk_",
 	personal: "sgu_",
+	/** GitHub Actions の OIDC トークンと取り替えたトークン(docs/design.md 4.6) */
+	github: "sgg_",
 	cli: "sgc_",
 	session: "sgs_",
 } as const;

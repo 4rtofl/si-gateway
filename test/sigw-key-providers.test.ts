@@ -184,22 +184,21 @@ afterEach(() => {
 
 /** U1 が発行し、Anthropic(U2)と OpenRouter(U3)を結び付けた sigw キー */
 async function proxySetup(
-	options: { anthropicDelegatedOnly?: boolean; limitNano?: number | null } = {},
+	options: { delegatedOnly?: boolean; limitNano?: number | null } = {},
 ) {
 	const db = new FakeD1();
 	await seedUsers(db);
-	await seedProviderKey(db, "pk-ant", U2, "anthropic", {
-		delegatedOnly: options.anthropicDelegatedOnly,
-	});
+	await seedProviderKey(db, "pk-ant", U2, "anthropic");
 	await seedProviderKey(db, "pk-or", U3, "openrouter");
 	const now = Date.now();
 	db.rows(
-		"INSERT INTO sigw_keys (id, created_by, purpose, token_hash, token_hint, monthly_limit_nano_usd, created_at, updated_at) VALUES ('sk', ?, 'いろいろ', ?, 'sgk_aaa…XYZ', ?, ?, ?)",
+		"INSERT INTO sigw_keys (id, created_by, purpose, token_hash, token_hint, monthly_limit_nano_usd, created_at, updated_at, delegated_only) VALUES ('sk', ?, 'いろいろ', ?, 'sgk_aaa…XYZ', ?, ?, ?, ?)",
 		U1,
 		await sha256Hex(SIGW_TOKEN),
 		options.limitNano ?? null,
 		now,
 		now,
+		options.delegatedOnly ? 1 : 0,
 	);
 	db.rows(
 		"INSERT INTO sigw_key_providers VALUES ('sk', 'anthropic', 'pk-ant', ?), ('sk', 'openrouter', 'pk-or', ?)",
@@ -313,11 +312,10 @@ describe("中継でのプロバイダキーの選び方", () => {
 		expect(upstreamCalls).toHaveLength(1);
 	});
 
-	it("代理専用のプロバイダキーを使う呼び出しだけを、公開の入口で断る", async () => {
-		const { env } = await proxySetup({ anthropicDelegatedOnly: true });
-		const refused = await callPublic(env, PROVIDERS.anthropic);
-		expect(refused.status).toBe(403);
-		expect((await callPublic(env, PROVIDERS.openrouter)).status).toBe(200);
+	it("Org ユーザーを識別する sigw キーは、個人トークンではどのプロバイダも断り、Bobert からは使える", async () => {
+		const { env } = await proxySetup({ delegatedOnly: true });
+		expect((await callPublic(env, PROVIDERS.anthropic)).status).toBe(403);
+		expect((await callPublic(env, PROVIDERS.openrouter)).status).toBe(403);
 
 		const { ctx, settle } = fakeCtx();
 		const delegated = await handleBobertRequest(
@@ -336,7 +334,6 @@ describe("中継でのプロバイダキーの選び方", () => {
 		await settle();
 		expect(delegated.status).toBe(200);
 		expect(upstreamCalls.map((call) => call.url)).toEqual([
-			"https://openrouter.ai/api/v1/chat/completions",
 			"https://api.anthropic.com/v1/messages",
 		]);
 	});
@@ -417,13 +414,10 @@ describe("sigw キーの API キーの登録・差し替え・外す(API)", () =
 		const { db, call, settings, get, decrypt } = await apiSetup();
 		const created = await call(U1, "POST", "/sigw-keys", {
 			...settings,
+			delegatedOnly: true,
 			apiKeys: [
 				{ provider: "openrouter", apiKey: "sk-or-secret-WXYZ" },
-				{
-					provider: "anthropic",
-					apiKey: "  sk-ant-secret-abcd  ",
-					delegatedOnly: true,
-				},
+				{ provider: "anthropic", apiKey: "  sk-ant-secret-abcd  " },
 			],
 		});
 		expect(created.status).toBe(200);
@@ -435,14 +429,15 @@ describe("sigw キーの API キーの登録・差し替え・外す(API)", () =
 				item.provider,
 				item.keyLast4,
 				item.ownerName,
-				item.delegatedOnly,
 				item.disabled,
 			]),
 		).toEqual([
-			["anthropic", "abcd", "U1", true, false],
-			["openrouter", "WXYZ", "U1", false, false],
+			["anthropic", "abcd", "U1", false],
+			["openrouter", "WXYZ", "U1", false],
 		]);
 		expect(key.editable).toBe(true);
+		// Org ユーザーを識別するは、sigw キーの設定
+		expect(key.delegatedOnly).toBe(true);
 		const listed = await call(U1, "GET", "/sigw-keys");
 		expect(listed.text).not.toContain("secret");
 		expect((await call(U1, "GET", `/sigw-keys/${id}`)).text).not.toContain(
@@ -461,7 +456,7 @@ describe("sigw キーの API キーの登録・差し替え・外す(API)", () =
 				row.delegated_only,
 			]),
 		).toEqual([
-			["anthropic", U1, "Bobert", "…abcd", 1],
+			["anthropic", U1, "Bobert", "…abcd", 0],
 			["openrouter", U1, "Bobert", "…WXYZ", 0],
 		]);
 		expect(await decrypt(String(rows[0]?.id))).toBe("sk-ant-secret-abcd");
@@ -541,6 +536,7 @@ describe("sigw キーの API キーの登録・差し替え・外す(API)", () =
 		expect((await put(U1, "openrouter", { apiKey: "bad key" })).status).toBe(
 			400,
 		);
+		// 前の CLI の、API キーごとの代理専用は断る(黙って無視すると、個人トークンで使えるキーになってしまう)
 		expect(
 			(
 				await put(U1, "openrouter", {
@@ -548,16 +544,15 @@ describe("sigw キーの API キーの登録・差し替え・外す(API)", () =
 					delegatedOnly: true,
 				})
 			).status,
+		).toBe(400);
+		expect(
+			(await put(U1, "openrouter", { apiKey: "sk-or-u1-key-0002" })).status,
 		).toBe(200);
 		const key = await get(U1, id);
 		const openrouter = key.providerKeys.find(
 			(item) => item.provider === "openrouter",
 		);
-		expect(openrouter).toMatchObject({
-			keyLast4: "0002",
-			ownerId: U1,
-			delegatedOnly: true,
-		});
+		expect(openrouter).toMatchObject({ keyLast4: "0002", ownerId: U1 });
 		expect(await decrypt(String(openrouter?.id))).toBe("sk-or-u1-key-0002");
 		expect(
 			db.rows(

@@ -24,6 +24,8 @@ export interface ProviderSpec {
 	id: ProviderId;
 	/** 画面に出す名前 */
 	label: string;
+	/** プロバイダの、API キーを発行する画面(Web UI の API キーの入力欄の名前から開く) */
+	keysUrl: string;
 	/** 転送先のオリジン */
 	origin: string;
 	/** プロバイダキーの渡し方 */
@@ -42,6 +44,7 @@ export const PROVIDERS: Readonly<Record<ProviderId, ProviderSpec>> = {
 	openai: {
 		id: "openai",
 		label: "OpenAI",
+		keysUrl: "https://platform.openai.com/api-keys",
 		origin: "https://api.openai.com",
 		auth: "bearer",
 		usageStyle: "openai",
@@ -53,6 +56,7 @@ export const PROVIDERS: Readonly<Record<ProviderId, ProviderSpec>> = {
 	anthropic: {
 		id: "anthropic",
 		label: "Anthropic",
+		keysUrl: "https://platform.claude.com/settings/keys",
 		origin: "https://api.anthropic.com",
 		auth: "x-api-key",
 		usageStyle: "anthropic",
@@ -64,6 +68,7 @@ export const PROVIDERS: Readonly<Record<ProviderId, ProviderSpec>> = {
 	xai: {
 		id: "xai",
 		label: "xAI",
+		keysUrl: "https://console.x.ai/team/default/api-keys",
 		origin: "https://api.x.ai",
 		auth: "bearer",
 		usageStyle: "openai",
@@ -75,6 +80,7 @@ export const PROVIDERS: Readonly<Record<ProviderId, ProviderSpec>> = {
 	openrouter: {
 		id: "openrouter",
 		label: "OpenRouter",
+		keysUrl: "https://openrouter.ai/settings/keys",
 		origin: "https://openrouter.ai",
 		auth: "bearer",
 		usageStyle: "openai",
@@ -86,6 +92,7 @@ export const PROVIDERS: Readonly<Record<ProviderId, ProviderSpec>> = {
 	typesafe: {
 		id: "typesafe",
 		label: "TypeSafe",
+		keysUrl: "https://console.typesafe.ai/keys",
 		origin: "https://api.typesafe.ai",
 		auth: "bearer",
 		// 応答の usage.input_tokens と usage.output_tokens を、OpenAI の Responses API と同じ読み方で読む
