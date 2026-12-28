@@ -9,12 +9,16 @@ import { useMe } from "@/app/me";
 import { useToast } from "@/app/toast";
 import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
-import { Checkbox, Form, Input, Textarea } from "@/components/ui/form";
+import { Checkbox, Form, Input, Switch, Textarea } from "@/components/ui/form";
 import { Field } from "./field.tsx";
 
 /** 「Org ユーザーを識別する」のチェックボックスの説明 */
 export const DELEGATED_ONLY_DESCRIPTION =
 	"個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べます。GitHub Actions では、ワークフローを動かした Org のメンバーが利用者になります。一度入れたら外せません。";
+
+/** 「Daichoo の精算に含めない」のスイッチの説明 */
+export const SETTLEMENT_EXCLUDED_DESCRIPTION =
+	"この sigw キーの使用量を、月ごとの精算に入れず、Daichoo の台帳にも書きません。使用量の記録と上限額は変わりません。精算するときの設定で決まるので、月の途中で変えると、その月の分がまとめて変わります。";
 
 /** API キーの入力欄(パスワードの形)。名前は、プロバイダの API キーを発行する画面へのリンクにする */
 export function ApiKeyInput({
@@ -88,6 +92,9 @@ export function SigwKeyForm({
 	const [delegatedOnly, setDelegatedOnly] = useState(
 		initial?.delegatedOnly ?? false,
 	);
+	const [settlementExcluded, setSettlementExcluded] = useState(
+		initial?.settlementExcluded ?? false,
+	);
 	const [purpose, setPurpose] = useState(initial?.purpose ?? "");
 	const [models, setModels] = useState(
 		initial?.allowedModels?.join("\n") ?? "",
@@ -118,6 +125,7 @@ export function SigwKeyForm({
 				monthlyLimitUsd: limit.trim() === "" ? null : Number(limit),
 				expiresOn: expires ? toDateString(expires) : null,
 				delegatedOnly,
+				settlementExcluded,
 			});
 		} finally {
 			setBusy(false);
@@ -225,6 +233,12 @@ export function SigwKeyForm({
 				onChange={(event) => setDelegatedOnly(event.target.checked)}
 				label="Org ユーザーを識別する"
 				description={DELEGATED_ONLY_DESCRIPTION}
+			/>
+			<Switch
+				checked={settlementExcluded}
+				onChange={setSettlementExcluded}
+				label="Daichoo の精算に含めない"
+				description={SETTLEMENT_EXCLUDED_DESCRIPTION}
 			/>
 			<Button type="submit" isLoading={busy} fullWidth>
 				{submitLabel}

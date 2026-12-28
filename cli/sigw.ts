@@ -79,10 +79,13 @@ const HELP = `sigw の CLI ${VERSION}
 
   keys                                sigw キーの一覧
   keys show <ID>                      sigw キーの詳細と今月の呼び出し
-  keys create --purpose <目的> [--models a,b] [--limit USD] [--expires YYYY-MM-DD] [--org-users]
+  keys create --purpose <目的> [--models a,b] [--limit USD] [--expires YYYY-MM-DD] [--org-users] [--exclude-settlement]
                                       sigw キーを発行する(API キーは、あとで set-provider で登録する)
                                       --org-users: Org ユーザーを識別する(個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べる。外せない)
+                                      --exclude-settlement: Daichoo の精算に含めない(使用量は記録するが、精算に入れず、台帳にも書かない)
   keys update <ID> [--purpose 目的] [--models a,b|""] [--limit USD|""] [--expires YYYY-MM-DD|""] [--org-users]
+                   [--exclude-settlement|--include-settlement]
+                                      --include-settlement: Daichoo の精算に含める(--exclude-settlement を外す)
   keys set-provider <ID> <プロバイダ>  sigw キーに、そのプロバイダの API キーを登録する(キーは標準入力から読む。登録済みなら差し替える)
   keys remove-provider <ID> <プロバイダ> [--yes]
                                       sigw キーから、そのプロバイダの API キーを外して削除する(元には戻せない)
@@ -455,6 +458,13 @@ function keyInput(options: Options, base?: SigwKeyJson): SigwKeyInput {
 					: expires,
 		// 入れたときだけ送る。送らなければ、サーバーは今の値のままにする(外すことはできない)
 		delegatedOnly: options["org-users"] === true ? true : undefined,
+		// どちらも入れなければ送らない。サーバーは今の値のままにする
+		settlementExcluded:
+			options["exclude-settlement"] === true
+				? true
+				: options["include-settlement"] === true
+					? false
+					: undefined,
 	};
 }
 
@@ -542,6 +552,11 @@ function printPreview(preview: SettlementPreviewJson | SettlementJson): void {
 			`料金が不明な呼び出しが ${preview.detail.unpriced} 件あり、精算に入っていません。`,
 		);
 	}
+	if (preview.detail.excludedNano > 0) {
+		console.log(
+			`「Daichoo の精算に含めない」のキーで使った ${usd(preview.detail.excludedNano)} は請求しません。`,
+		);
+	}
 }
 
 async function main(): Promise<void> {
@@ -567,6 +582,8 @@ async function main(): Promise<void> {
 			url: { type: "string" },
 			"with-token": { type: "boolean" },
 			"org-users": { type: "boolean" },
+			"exclude-settlement": { type: "boolean" },
+			"include-settlement": { type: "boolean" },
 			// 前の形。代理専用は sigw キーの設定(--org-users)になったので、指定されたら断る
 			"delegated-only": { type: "boolean" },
 			"no-browser": { type: "boolean" },
@@ -729,7 +746,7 @@ async function main(): Promise<void> {
 				const key = await call<SigwKeyJson>("GET", `/sigw-keys/${arg1}`);
 				printKeys([key]);
 				console.log(
-					`モデル: ${key.allowedModels?.join(", ") ?? "制限なし"}  トークン: ${key.tokenHint}  呼び出し元: ${key.delegatedOnly ? "Bobert と GitHub Actions(Org ユーザーを識別する)" : "個人トークンと Bobert"}`,
+					`モデル: ${key.allowedModels?.join(", ") ?? "制限なし"}  トークン: ${key.tokenHint}  呼び出し元: ${key.delegatedOnly ? "Bobert と GitHub Actions(Org ユーザーを識別する)" : "個人トークンと Bobert"}  Daichoo の精算: ${key.settlementExcluded ? "含めない" : "含める"}`,
 				);
 				const me = await call<MeJson>("GET", "/me");
 				const events = await call<UsageEventJson[]>(

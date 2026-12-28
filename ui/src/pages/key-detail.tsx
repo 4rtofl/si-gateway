@@ -290,6 +290,12 @@ export function KeyDetailPage() {
 								: "個人トークンと Bobert"}
 						</dd>
 					</div>
+					<div>
+						<dt className="text-xs text-[var(--text-muted)]">Daichoo の精算</dt>
+						<dd className="mt-1">
+							{data.settlementExcluded ? "含めない" : "含める"}
+						</dd>
+					</div>
 				</dl>
 			</Section>
 			<Section title="API キー">
