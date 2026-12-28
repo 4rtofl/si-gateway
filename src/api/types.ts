@@ -72,6 +72,8 @@ export interface SigwKeyJson {
 	deletedAt: number | null;
 	/** Org ユーザーを識別する(代理専用)。個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べる */
 	delegatedOnly: boolean;
+	/** Daichoo の精算に含めない。この sigw キーの使用量は、精算の合計に入れず、台帳にも書かない */
+	settlementExcluded: boolean;
 	/** 呼び出した人が、設定の変更・無効化・削除と、API キーの登録・差し替え・外す、トークンの表示をできるか */
 	editable: boolean;
 	/** トークンを表示できるか(POST /sigw-keys/:id/token)。0012 より前に発行したキーは false */
@@ -106,6 +108,8 @@ export interface SigwKeyInput {
 	expiresOn: string | null;
 	/** Org ユーザーを識別する(代理専用)。送らなければ変えない。一度 true にしたら false にはできない */
 	delegatedOnly?: boolean;
+	/** Daichoo の精算に含めない。送らなければ変えない(発行では含める) */
+	settlementExcluded?: boolean;
 }
 
 export interface UsageSummaryJson {
@@ -170,15 +174,22 @@ export interface SettlementLineJson {
 	yen: number;
 }
 
+/** 精算の内訳 */
+export interface SettlementDetailJson {
+	lines: SettlementLineJson[];
+	/** 料金が不明で、精算に入らなかった呼び出しの数 */
+	unpriced: number;
+	/** 自分のキーを自分で使った分(請求しない) */
+	selfUseNano: number;
+	/** 「Daichoo の精算に含めない」の sigw キーで、ほかの人のキーを使った分(請求しない) */
+	excludedNano: number;
+}
+
 export interface SettlementJson {
 	month: string;
 	usdJpy: number;
 	fxSource: string;
-	detail: {
-		lines: SettlementLineJson[];
-		unpriced: number;
-		selfUseNano: number;
-	};
+	detail: SettlementDetailJson;
 	ledgerUrl: string | null;
 	settledAt: number;
 	settledBy: string;
@@ -188,11 +199,7 @@ export interface SettlementPreviewJson {
 	month: string;
 	usdJpy: number;
 	fxSource: string;
-	detail: {
-		lines: SettlementLineJson[];
-		unpriced: number;
-		selfUseNano: number;
-	};
+	detail: SettlementDetailJson;
 	settled: SettlementJson | null;
 	/** 精算できる月か(終わった月で、まだ精算していない) */
 	settleable: boolean;

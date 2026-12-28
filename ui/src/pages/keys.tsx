@@ -254,6 +254,11 @@ export function KeysPage() {
 													Org ユーザーを識別
 												</Badge>
 											)}
+											{key.settlementExcluded && (
+												<Badge title="この sigw キーの使用量は、精算に入れず、Daichoo の台帳にも書きません">
+													精算に含めない
+												</Badge>
+											)}
 										</div>
 										<p className="text-xs text-[var(--text-muted)]">
 											{linkedProviderKeysText(key, providerLabel)}

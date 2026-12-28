@@ -207,6 +207,12 @@ export function SettlementsPage() {
 								は請求しません。
 							</p>
 						)}
+						{data.detail.excludedNano > 0 && (
+							<p className="mt-2 text-xs text-[var(--text-muted)]">
+								「Daichoo の精算に含めない」のキーで使った{" "}
+								{formatUsd(data.detail.excludedNano)} は請求しません。
+							</p>
+						)}
 						{data.settled && (
 							<p className="mt-4 text-xs text-[var(--text-muted)]">
 								{formatDateTime(data.settled.settledAt)}に

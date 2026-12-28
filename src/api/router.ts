@@ -273,6 +273,10 @@ function sigwKeySettings(input: SigwKeyInput): SigwKeySettings {
 			typeof input.delegatedOnly === "boolean"
 				? input.delegatedOnly
 				: undefined,
+		settlementExcluded:
+			typeof input.settlementExcluded === "boolean"
+				? input.settlementExcluded
+				: undefined,
 	};
 }
 

@@ -5,6 +5,8 @@
  *   キーそのものは暗号化して保存し、画面には末尾4文字だけ出す
  * - 「Org ユーザーを識別する」(代理専用)は sigw キーの設定。入れると、個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べる。
  *   発行したあとでも入れられるが、外せない(Bobert の Vault のあるワークスペースのキーを、個人トークンで使えるようにしないため)
+ * - 「Daichoo の精算に含めない」も sigw キーの設定。入れると、この sigw キーの使用量は精算の合計に入れない(src/settle/run.ts)。
+ *   いつでも入れたり外したりできる
  * - sigw キーの変更・無効化・削除と、API キーの登録・差し替え・外すのは、発行した人と、API キーを登録した人ができる(canEditSigwKey)
  * - sigw キーのトークンは、ハッシュのほかに、暗号化したものも保存する。変えられる人は、発行したあとでもトークンを表示できる(revealSigwKeyToken)
  * - 外した・差し替えた API キーは削除する。削除しても行は残し、秘密の値(暗号化したキー、トークンのハッシュ)だけを消す。
@@ -174,6 +176,8 @@ export interface SigwKey {
 	deletedAt: number | null;
 	/** Org ユーザーを識別する(代理専用)。個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べる */
 	delegatedOnly: boolean;
+	/** Daichoo の精算に含めない。この sigw キーの使用量は、精算の合計に入れず、台帳にも書かない */
+	settlementExcluded: boolean;
 	/** トークンを表示できるか。0012 より前に発行したキーは、ハッシュしか残っていないので false */
 	tokenRevealable: boolean;
 }
@@ -191,6 +195,7 @@ interface SigwKeyRow {
 	revoked_at: number | null;
 	deleted_at: number | null;
 	delegated_only: number;
+	settlement_excluded: number;
 	has_token: number;
 }
 
@@ -207,7 +212,7 @@ interface LinkRow {
 
 const SIGW_KEY_SELECT = `SELECT s.id, s.created_by, c.name AS created_by_name, s.purpose, s.token_hint, s.allowed_models,
 	s.monthly_limit_nano_usd, s.expires_at, s.created_at, s.revoked_at, s.deleted_at, s.delegated_only,
-	s.encrypted_token IS NOT NULL AS has_token
+	s.settlement_excluded, s.encrypted_token IS NOT NULL AS has_token
 	FROM sigw_keys s
 	JOIN users c ON c.id = s.created_by`;
 
@@ -254,6 +259,7 @@ function toSigwKeys(rows: SigwKeyRow[], links: LinkRow[]): SigwKey[] {
 		revokedAt: row.revoked_at,
 		deletedAt: row.deleted_at,
 		delegatedOnly: row.delegated_only === 1,
+		settlementExcluded: row.settlement_excluded === 1,
 		tokenRevealable: row.has_token === 1,
 	}));
 }
@@ -316,6 +322,8 @@ export interface SigwKeySettings {
 	expiresAt: number | null;
 	/** Org ユーザーを識別する。undefined なら変えない(発行では入れない)。一度入れたら false にはできない */
 	delegatedOnly?: boolean;
+	/** Daichoo の精算に含めない。undefined なら変えない(発行では入れない) */
+	settlementExcluded?: boolean;
 }
 
 function validateSettings(settings: SigwKeySettings): SigwKeySettings {
@@ -388,8 +396,9 @@ export async function createSigwKey(
 		db
 			.prepare(
 				`INSERT INTO sigw_keys (id, created_by, purpose, token_hash, token_hint, allowed_models,
-					monthly_limit_nano_usd, expires_at, created_at, updated_at, delegated_only, encrypted_token)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					monthly_limit_nano_usd, expires_at, created_at, updated_at, delegated_only, encrypted_token,
+					settlement_excluded)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.bind(
 				id,
@@ -404,6 +413,7 @@ export async function createSigwKey(
 				now,
 				settings.delegatedOnly === true ? 1 : 0,
 				await encryptText(encryptionSecret, token),
+				settings.settlementExcluded === true ? 1 : 0,
 			),
 	];
 	for (const apiKey of apiKeys) {
@@ -469,7 +479,7 @@ export async function updateSigwKey(
 	}
 	await db
 		.prepare(
-			"UPDATE sigw_keys SET purpose = ?, allowed_models = ?, monthly_limit_nano_usd = ?, expires_at = ?, delegated_only = ?, updated_at = ? WHERE id = ?",
+			"UPDATE sigw_keys SET purpose = ?, allowed_models = ?, monthly_limit_nano_usd = ?, expires_at = ?, delegated_only = ?, settlement_excluded = ?, updated_at = ? WHERE id = ?",
 		)
 		.bind(
 			settings.purpose,
@@ -477,6 +487,8 @@ export async function updateSigwKey(
 			settings.monthlyLimitNano,
 			settings.expiresAt,
 			key.delegatedOnly || settings.delegatedOnly === true ? 1 : 0,
+			// 送らなかったら(前の CLI など)変えない
+			(settings.settlementExcluded ?? key.settlementExcluded) ? 1 : 0,
 			Date.now(),
 			id,
 		)

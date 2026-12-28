@@ -23,6 +23,8 @@ export interface SettlementDetail {
 	unpriced: number;
 	/** 自分のキーを自分で使った分(請求しない) */
 	selfUseNano: number;
+	/** 「Daichoo の精算に含めない」の sigw キーで、ほかの人のキーを使った分(請求しない) */
+	excludedNano: number;
 }
 
 export interface Settlement {
@@ -60,17 +62,23 @@ export async function getSettlement(
 			settled_at: number;
 			settled_by: string;
 		}>();
-	return row
-		? {
-				month: row.month,
-				usdJpy: row.usd_jpy,
-				fxSource: row.fx_source,
-				detail: JSON.parse(row.lines) as SettlementDetail,
-				ledgerUrl: row.ledger_url,
-				settledAt: row.settled_at,
-				settledBy: row.settled_by,
-			}
-		: null;
+	if (!row) {
+		return null;
+	}
+	// 0013 より前に精算した月には excludedNano がない
+	const detail = JSON.parse(row.lines) as Omit<
+		SettlementDetail,
+		"excludedNano"
+	> & { excludedNano?: number };
+	return {
+		month: row.month,
+		usdJpy: row.usd_jpy,
+		fxSource: row.fx_source,
+		detail: { ...detail, excludedNano: detail.excludedNano ?? 0 },
+		ledgerUrl: row.ledger_url,
+		settledAt: row.settled_at,
+		settledBy: row.settled_by,
+	};
 }
 
 export async function listSettlements(db: D1Database): Promise<Settlement[]> {
@@ -127,17 +135,33 @@ export async function setFxOverride(
 		.run();
 }
 
-async function pairTotals(db: D1Database, month: string): Promise<PairTotal[]> {
+/** 利用者と所有者の組ごとの合計。「Daichoo の精算に含めない」の sigw キーの分は、分けて合計する */
+interface PairTotalRow extends PairTotal {
+	/** 「Daichoo の精算に含めない」の sigw キーの分 */
+	excluded: boolean;
+}
+
+/**
+ * 含めないかどうかは、精算するときの sigw キーの設定で決める。
+ * 削除した sigw キーも行は残るので、設定はそのまま効く。sigw キーの行がなければ、含める
+ */
+async function pairTotals(
+	db: D1Database,
+	month: string,
+): Promise<PairTotalRow[]> {
 	const { results } = await db
 		.prepare(
-			`SELECT user_id, owner_id, COALESCE(SUM(cost_nano_usd), 0) AS cost, COUNT(*) AS requests,
-				SUM(cost_nano_usd IS NULL) AS unpriced
-			 FROM usage_events WHERE month = ? GROUP BY user_id, owner_id`,
+			`SELECT e.user_id, e.owner_id, COALESCE(s.settlement_excluded, 0) AS excluded,
+				COALESCE(SUM(e.cost_nano_usd), 0) AS cost, COUNT(*) AS requests,
+				SUM(e.cost_nano_usd IS NULL) AS unpriced
+			 FROM usage_events e LEFT JOIN sigw_keys s ON s.id = e.sigw_key_id
+			 WHERE e.month = ? GROUP BY e.user_id, e.owner_id, COALESCE(s.settlement_excluded, 0)`,
 		)
 		.bind(month)
 		.all<{
 			user_id: string;
 			owner_id: string;
+			excluded: number;
 			cost: number;
 			requests: number;
 			unpriced: number;
@@ -148,6 +172,7 @@ async function pairTotals(db: D1Database, month: string): Promise<PairTotal[]> {
 		costNano: row.cost,
 		requests: row.requests,
 		unpriced: row.unpriced,
+		excluded: row.excluded === 1,
 	}));
 }
 
@@ -169,7 +194,11 @@ async function buildDetail(
 	month: string,
 	usdJpy: number,
 ): Promise<{ detail: SettlementDetail; totals: PairTotal[] }> {
-	const totals = await pairTotals(db, month);
+	const rows = await pairTotals(db, month);
+	// 精算に入れるのは、含めないキーでない分だけ
+	const totals: PairTotal[] = rows
+		.filter((row) => !row.excluded)
+		.map(({ excluded: _excluded, ...total }) => total);
 	const names = new Map(
 		(await listUsers(db)).map((user) => [user.id, user.name]),
 	);
@@ -179,9 +208,13 @@ async function buildDetail(
 		detail: {
 			lines,
 			unpriced: totals.reduce((sum, total) => sum + total.unpriced, 0),
-			selfUseNano: totals
-				.filter((total) => total.userId === total.ownerId)
-				.reduce((sum, total) => sum + total.costNano, 0),
+			// 含めないキーでも、自分のキーを自分で使った分は、こちらに数える
+			selfUseNano: rows
+				.filter((row) => row.userId === row.ownerId)
+				.reduce((sum, row) => sum + row.costNano, 0),
+			excludedNano: rows
+				.filter((row) => row.excluded && row.userId !== row.ownerId)
+				.reduce((sum, row) => sum + row.costNano, 0),
 		},
 	};
 }
