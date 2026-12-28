@@ -70,7 +70,7 @@
 		{
 			"binding": "DB",
 			"database_name": "sigw",
-			"database_id": "8ed67d1d-8e6d-4634-89b8-c854693a98a5",
+			"database_id": "e6d68594-faab-40b9-b2cc-743e9d05a7a1",
 			"migrations_dir": "migrations"
 		}
 	],
