@@ -6,11 +6,13 @@
  * - 「Org ユーザーを識別する」(代理専用)は sigw キーの設定。入れると、個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べる。
  *   発行したあとでも入れられるが、外せない(Bobert の Vault のあるワークスペースのキーを、個人トークンで使えるようにしないため)
  * - sigw キーの変更・無効化・削除と、API キーの登録・差し替え・外すのは、発行した人と、API キーを登録した人ができる(canEditSigwKey)
+ * - sigw キーのトークンは、ハッシュのほかに、暗号化したものも保存する。変えられる人は、発行したあとでもトークンを表示できる(revealSigwKeyToken)
  * - 外した・差し替えた API キーは削除する。削除しても行は残し、秘密の値(暗号化したキー、トークンのハッシュ)だけを消す。
- *   過去の使用量に名前を出すため。削除したキーは、一覧にも出さない
+ *   sigw キーは、暗号化したトークンも消す。過去の使用量に名前を出すため。削除したキーは、一覧にも出さない
  */
 
 import {
+	decryptText,
 	encryptText,
 	newId,
 	newToken,
@@ -172,6 +174,8 @@ export interface SigwKey {
 	deletedAt: number | null;
 	/** Org ユーザーを識別する(代理専用)。個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べる */
 	delegatedOnly: boolean;
+	/** トークンを表示できるか。0012 より前に発行したキーは、ハッシュしか残っていないので false */
+	tokenRevealable: boolean;
 }
 
 interface SigwKeyRow {
@@ -187,6 +191,7 @@ interface SigwKeyRow {
 	revoked_at: number | null;
 	deleted_at: number | null;
 	delegated_only: number;
+	has_token: number;
 }
 
 interface LinkRow {
@@ -201,7 +206,8 @@ interface LinkRow {
 }
 
 const SIGW_KEY_SELECT = `SELECT s.id, s.created_by, c.name AS created_by_name, s.purpose, s.token_hint, s.allowed_models,
-	s.monthly_limit_nano_usd, s.expires_at, s.created_at, s.revoked_at, s.deleted_at, s.delegated_only
+	s.monthly_limit_nano_usd, s.expires_at, s.created_at, s.revoked_at, s.deleted_at, s.delegated_only,
+	s.encrypted_token IS NOT NULL AS has_token
 	FROM sigw_keys s
 	JOIN users c ON c.id = s.created_by`;
 
@@ -248,6 +254,7 @@ function toSigwKeys(rows: SigwKeyRow[], links: LinkRow[]): SigwKey[] {
 		revokedAt: row.revoked_at,
 		deletedAt: row.deleted_at,
 		delegatedOnly: row.delegated_only === 1,
+		tokenRevealable: row.has_token === 1,
 	}));
 }
 
@@ -353,7 +360,8 @@ function linkStatement(
 }
 
 /**
- * sigw キーを発行する。発行したトークン(平文)を返す。トークンはこのときにしか見られない。
+ * sigw キーを発行する。発行したトークン(平文)を返す。
+ * トークンは、ハッシュ(中継の認証に使う)と、暗号化したもの(あとで表示するため。revealSigwKeyToken)を保存する。
  * apiKeys は、一緒に登録する API キー。プロバイダごとに1つまで。発行した人が、どのキーの所有者にもなる。
  * API では0個でも発行できる(CLI は発行したあとで set-provider で登録する)。Web UI では1つ以上を求める
  */
@@ -380,8 +388,8 @@ export async function createSigwKey(
 		db
 			.prepare(
 				`INSERT INTO sigw_keys (id, created_by, purpose, token_hash, token_hint, allowed_models,
-					monthly_limit_nano_usd, expires_at, created_at, updated_at, delegated_only)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					monthly_limit_nano_usd, expires_at, created_at, updated_at, delegated_only, encrypted_token)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.bind(
 				id,
@@ -395,6 +403,7 @@ export async function createSigwKey(
 				now,
 				now,
 				settings.delegatedOnly === true ? 1 : 0,
+				await encryptText(encryptionSecret, token),
 			),
 	];
 	for (const apiKey of apiKeys) {
@@ -545,6 +554,35 @@ export async function removeSigwKeyProvider(
 	]);
 }
 
+/**
+ * sigw キーのトークン(平文)を返す。見られるのは、sigw キーを変えられる人(canEditSigwKey)だけ。
+ * 無効にしたキーでも見られる。削除したキーは、暗号化したトークンも消しているので見られない(404)。
+ * 0012 より前に発行したキーは、ハッシュしか残っていないので 400
+ */
+export async function revealSigwKeyToken(
+	db: D1Database,
+	encryptionSecret: string,
+	id: string,
+	actorId: string,
+): Promise<string> {
+	await requireEditable(db, id, actorId);
+	const row = await db
+		.prepare(
+			"SELECT encrypted_token FROM sigw_keys WHERE id = ? AND deleted_at IS NULL",
+		)
+		.bind(id)
+		.first<{ encrypted_token: string | null }>();
+	if (!row) {
+		throw notFound("sigw キーが見つかりません");
+	}
+	if (row.encrypted_token === null) {
+		throw badRequest(
+			"この sigw キーは、トークンを保存するようになる前に発行したので、表示できません。トークンが分からなくなったときは、新しい sigw キーを発行してください",
+		);
+	}
+	return decryptText(encryptionSecret, row.encrypted_token);
+}
+
 export async function revokeSigwKey(
 	db: D1Database,
 	id: string,
@@ -562,7 +600,7 @@ export async function revokeSigwKey(
 
 /**
  * sigw キーを削除する。無効化と同じ人ができる。
- * トークンのハッシュを、どのトークンとも一致しない値(deleted: と ID)にして、無効にする。目的などは残す。
+ * トークンのハッシュを、どのトークンとも一致しない値(deleted: と ID)にして、無効にする。暗号化したトークンも消す。目的などは残す。
  * 登録した API キーも、外して削除する(動いているセッションがあれば、暗号化したキーは Cron があとで消す)
  */
 export async function deleteSigwKey(
@@ -575,7 +613,7 @@ export async function deleteSigwKey(
 	await db.batch([
 		db
 			.prepare(
-				`UPDATE sigw_keys SET token_hash = 'deleted:' || id, deleted_at = ?, revoked_at = COALESCE(revoked_at, ?), updated_at = ?
+				`UPDATE sigw_keys SET token_hash = 'deleted:' || id, encrypted_token = NULL, deleted_at = ?, revoked_at = COALESCE(revoked_at, ?), updated_at = ?
 				 WHERE id = ? AND deleted_at IS NULL`,
 			)
 			.bind(now, now, now, id),

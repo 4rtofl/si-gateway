@@ -72,11 +72,18 @@ export interface SigwKeyJson {
 	deletedAt: number | null;
 	/** Org ユーザーを識別する(代理専用)。個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べる */
 	delegatedOnly: boolean;
-	/** 呼び出した人が、設定の変更・無効化・削除と、API キーの登録・差し替え・外すをできるか */
+	/** 呼び出した人が、設定の変更・無効化・削除と、API キーの登録・差し替え・外す、トークンの表示をできるか */
 	editable: boolean;
+	/** トークンを表示できるか(POST /sigw-keys/:id/token)。0012 より前に発行したキーは false */
+	tokenRevealable: boolean;
 	/** 今月の使用額(全プロバイダの合計) */
 	monthSpendNano: number;
 	monthRequests: number;
+}
+
+/** POST /sigw-keys/:id/token の応答。sigw キーのトークン(平文) */
+export interface SigwKeyTokenJson {
+	token: string;
 }
 
 /** sigw キーに登録する API キー。PUT /sigw-keys/:id/providers/:provider では provider を使わない(パスで決まる) */

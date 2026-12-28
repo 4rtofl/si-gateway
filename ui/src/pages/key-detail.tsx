@@ -1,4 +1,9 @@
-import type { ProviderJson, SigwKeyJson, UsageEventJson } from "@api/types.ts";
+import type {
+	ProviderJson,
+	SigwKeyJson,
+	SigwKeyTokenJson,
+	UsageEventJson,
+} from "@api/types.ts";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api } from "@/app/api";
@@ -18,6 +23,7 @@ import {
 	SheetTitle,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SecretReveal } from "@/parts/copy";
 import { EventsTable } from "@/parts/events";
 import { PageHeader, Section } from "@/parts/layout";
 import { ApiKeyInput, SigwKeyForm } from "@/parts/sigw-key-form";
@@ -87,6 +93,63 @@ function ApiKeySheet({
 				</SheetBody>
 			</SheetContent>
 		</Sheet>
+	);
+}
+
+/**
+ * sigw キーのトークン。ふだんは末尾だけを出し、「表示」を押したときにだけ、サーバーからトークンを受け取って出す。
+ * 表示できるのは、変えられる人(editable)で、トークンを保存してある(tokenRevealable)キーだけ
+ */
+function TokenField({ sigwKey }: { sigwKey: SigwKeyJson }) {
+	const toast = useToast();
+	const [token, setToken] = useState<string | null>(null);
+	const [busy, setBusy] = useState(false);
+	const reveal = async () => {
+		setBusy(true);
+		try {
+			const result = await api<SigwKeyTokenJson>(
+				`/sigw-keys/${sigwKey.id}/token`,
+				{ method: "POST" },
+			);
+			setToken(result.token);
+		} catch (error) {
+			toast(error instanceof Error ? error.message : String(error), "error");
+		} finally {
+			setBusy(false);
+		}
+	};
+	if (token !== null) {
+		return (
+			<div className="space-y-2">
+				<SecretReveal
+					value={token}
+					note="API キーには「このトークン.個人トークン」を入れます。"
+				/>
+				<Button variant="secondary" size="sm" onClick={() => setToken(null)}>
+					隠す
+				</Button>
+			</div>
+		);
+	}
+	return (
+		<div className="flex flex-wrap items-center gap-2">
+			<span className="font-mono text-xs">{sigwKey.tokenHint}</span>
+			{sigwKey.editable &&
+				(sigwKey.tokenRevealable ? (
+					<Button
+						variant="secondary"
+						size="sm"
+						isLoading={busy}
+						onClick={reveal}
+					>
+						表示
+					</Button>
+				) : (
+					<span className="text-xs text-[var(--text-muted)]">
+						表示できません(トークンを保存するようになる前に発行したキー)
+					</span>
+				))}
+		</div>
 	);
 }
 
@@ -194,7 +257,9 @@ export function KeyDetailPage() {
 					</div>
 					<div>
 						<dt className="text-xs text-[var(--text-muted)]">トークン</dt>
-						<dd className="mt-1 font-mono text-xs">{data.tokenHint}</dd>
+						<dd className="mt-1">
+							<TokenField sigwKey={data} />
+						</dd>
 					</div>
 					<div>
 						<dt className="text-xs text-[var(--text-muted)]">今月の使用額</dt>

@@ -747,7 +747,7 @@ async function main(): Promise<void> {
 				);
 				console.log(result.token);
 				console.error(
-					`発行しました(ID ${result.id})。このトークンは今だけ表示します。API キーには「このトークン.個人トークン」を入れます。`,
+					`発行しました(ID ${result.id})。このトークンは、Web UI のキーの詳細で、あとからも表示できます。API キーには「このトークン.個人トークン」を入れます。`,
 				);
 				return;
 			}
