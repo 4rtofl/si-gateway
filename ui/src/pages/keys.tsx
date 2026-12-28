@@ -74,7 +74,7 @@ function SigwKeySheet({
 						<div className="space-y-4">
 							<SecretReveal
 								value={token}
-								note="このトークンは今だけ表示します。"
+								note="このトークンは、キーの詳細で、あとからも表示できます。"
 							/>
 							<p className="text-sm text-[var(--text-secondary)]">
 								API

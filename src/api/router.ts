@@ -17,6 +17,7 @@ import {
 	listSigwKeys,
 	type NewApiKey,
 	removeSigwKeyProvider,
+	revealSigwKeyToken,
 	revokeSigwKey,
 	type SigwKeySettings,
 	setSigwKeyProvider,
@@ -69,6 +70,7 @@ import type {
 	SigwKeyApiKeyInput,
 	SigwKeyInput,
 	SigwKeyJson,
+	SigwKeyTokenJson,
 	UsageOverviewJson,
 } from "./types.ts";
 
@@ -467,6 +469,20 @@ route("PATCH", "/sigw-keys/:id", async ({ env, user, params, request }) => {
 	const input = await body<SigwKeyInput>(request);
 	await updateSigwKey(env.DB, params.id ?? "", user.id, sigwKeySettings(input));
 });
+
+// トークンを表示する。発行した人と、API キーを登録した人だけ。GET にしないのは、Cookie のときに同じオリジンからの要求だけを通すため
+route(
+	"POST",
+	"/sigw-keys/:id/token",
+	async ({ env, user, params }): Promise<SigwKeyTokenJson> => ({
+		token: await revealSigwKeyToken(
+			env.DB,
+			env.KEY_ENCRYPTION_SECRET,
+			params.id ?? "",
+			user.id,
+		),
+	}),
+);
 
 // そのプロバイダの API キーを登録する。登録済みなら差し替え、前のキーは削除する
 route(

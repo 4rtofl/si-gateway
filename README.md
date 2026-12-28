@@ -115,7 +115,7 @@ sigw --help
 用意するもの:
 
 - Cloudflare のアカウント(Workers Paid)と D1 のデータベース `sigw`(`pnpm exec wrangler d1 create sigw --location apac`)
-- sigw 専用の Discord アプリ。OAuth2 の Redirects に `https://portal.sigw.4rtofl.org/auth/callback`、`https://sigw.4rna-y.workers.dev/auth/callback`、`http://localhost:8787/auth/callback` を入れる
+- sigw 専用の Discord アプリ。OAuth2 の Redirects に `https://portal.sigw.4rtofl.org/auth/callback`、`https://sigw.4rtofl.workers.dev/auth/callback`、`http://localhost:8787/auth/callback` を入れる
 - Daichoo の台帳にコミットする GitHub App の秘密鍵(Daichoo の App をそのまま使う)
 - プロバイダキーを暗号化する鍵(`openssl rand -base64 32`)。なくすと、登録したプロバイダキーを読めなくなる
 

@@ -28,7 +28,7 @@ export function CopyButton({
 	);
 }
 
-/** 発行したトークンを一度だけ見せる */
+/** トークンを、コピーのボタンと一緒に見せる(発行した直後と、sigw キーの「表示」) */
 export function SecretReveal({ value, note }: { value: string; note: string }) {
 	return (
 		<div className="space-y-2 rounded-lg border border-dashed border-[var(--border-hover)] bg-[var(--surface-raised)] p-3">
