@@ -10,6 +10,7 @@ import {
 	startCliLogin,
 } from "../db/cli-logins.ts";
 import {
+	addSigwKeyProviderKey,
 	canEditSigwKey,
 	createSigwKey,
 	deleteSigwKey,
@@ -17,6 +18,8 @@ import {
 	listSigwKeys,
 	type NewApiKey,
 	removeSigwKeyProvider,
+	removeSigwKeyProviderKey,
+	replaceSigwKeyProviderKey,
 	revealSigwKeyToken,
 	revokeSigwKey,
 	type SigwKeySettings,
@@ -488,7 +491,54 @@ route(
 	}),
 );
 
-// そのプロバイダの API キーを登録する。登録済みなら差し替え、前のキーは削除する
+// API キーを足す。同じプロバイダに何本でも登録できる
+route(
+	"POST",
+	"/sigw-keys/:id/providers/:provider",
+	async ({ env, user, params, request }) => {
+		const input = await body<SigwKeyApiKeyInput>(request);
+		await addSigwKeyProviderKey(
+			env.DB,
+			env.KEY_ENCRYPTION_SECRET,
+			params.id ?? "",
+			user.id,
+			apiKeyInput(input ?? {}, params.provider ?? ""),
+		);
+	},
+);
+
+// API キーを1本選んで差し替える。前のキーは削除する
+route(
+	"PUT",
+	"/sigw-keys/:id/provider-keys/:providerKeyId",
+	async ({ env, user, params, request }) => {
+		const input = await body<SigwKeyApiKeyInput>(request);
+		await replaceSigwKeyProviderKey(
+			env.DB,
+			env.KEY_ENCRYPTION_SECRET,
+			params.id ?? "",
+			user.id,
+			params.providerKeyId ?? "",
+			apiKeyInput(input ?? {}),
+		);
+	},
+);
+
+// API キーを1本選んで外し、削除する
+route(
+	"DELETE",
+	"/sigw-keys/:id/provider-keys/:providerKeyId",
+	async ({ env, user, params }) => {
+		await removeSigwKeyProviderKey(
+			env.DB,
+			params.id ?? "",
+			user.id,
+			params.providerKeyId ?? "",
+		);
+	},
+);
+
+// そのプロバイダの API キーを登録する。登録済みなら差し替え、前のキーは削除する。2本以上あれば 400
 route(
 	"PUT",
 	"/sigw-keys/:id/providers/:provider",
@@ -504,7 +554,7 @@ route(
 	},
 );
 
-// そのプロバイダの API キーを外して削除する
+// そのプロバイダの API キーを外して削除する。2本以上あれば 400
 route(
 	"DELETE",
 	"/sigw-keys/:id/providers/:provider",

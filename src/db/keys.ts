@@ -1,6 +1,7 @@
 /*
  * sigw キーと、sigw キーに登録する API キー(プロバイダキー、provider_keys)。docs/design.md 3.2、3.3
- * - sigw キーは誰でも発行できる。API キーは、sigw キーごとに、プロバイダごとに1つまで登録する(sigw_key_providers)
+ * - sigw キーは誰でも発行できる。API キーは、sigw キーごとに登録する(sigw_key_providers)。
+ *   同じプロバイダに何本でも登録でき、中継のときに選ぶ(src/proxy/pick-key.ts)
  * - API キーは、登録した sigw キーだけのもの。ほかの sigw キーとは共有しない。登録した人が所有者(精算で払った人)になる。
  *   キーそのものは暗号化して保存し、画面には末尾4文字だけ出す
  * - 「Org ユーザーを識別する」(代理専用)は sigw キーの設定。入れると、個人トークンでは呼べず、Bobert と GitHub Actions からだけ呼べる。
@@ -142,7 +143,7 @@ export async function purgeDeletedProviderKeys(
 }
 
 /**
- * sigw キーに登録した API キー(プロバイダキー)。sigw キー1つに、プロバイダごとに1つまで。
+ * sigw キーに登録した API キー(プロバイダキー)。同じプロバイダに何本でも登録できる。
  * API キーは、登録した sigw キーだけのもの(docs/design.md 3.2)
  */
 export interface LinkedProviderKey {
@@ -161,7 +162,7 @@ export interface LinkedProviderKey {
 
 export interface SigwKey {
 	id: string;
-	/** プロバイダの並び(PROVIDER_IDS)の順 */
+	/** プロバイダの並び(PROVIDER_IDS)の順。同じプロバイダの中では、登録した順 */
 	providerKeys: LinkedProviderKey[];
 	createdBy: string;
 	createdByName: string;
@@ -217,11 +218,14 @@ const SIGW_KEY_SELECT = `SELECT s.id, s.created_by, c.name AS created_by_name, s
 	JOIN users c ON c.id = s.created_by`;
 
 const LINK_SELECT = `SELECT l.sigw_key_id, l.provider_key_id, l.provider, p.key_hint, p.owner_id, o.name AS owner_name,
-	p.disabled_at, l.created_at AS linked_at
+	p.disabled_at, p.created_at AS linked_at
 	FROM sigw_key_providers l
 	JOIN provider_keys p ON p.id = l.provider_key_id
 	JOIN users o ON o.id = p.owner_id
 	WHERE p.deleted_at IS NULL`;
+
+/** 登録した順。同じ時刻なら、行を足した順 */
+const LINK_ORDER = "ORDER BY l.created_at, l.rowid";
 
 function toLinked(row: LinkRow): LinkedProviderKey {
 	return {
@@ -288,7 +292,7 @@ export async function listSigwKeys(
 			`${SIGW_KEY_SELECT} ${options.includeDeleted ? "" : "WHERE s.deleted_at IS NULL"}
 			 ORDER BY s.deleted_at IS NOT NULL, s.revoked_at IS NOT NULL, s.created_at DESC`,
 		),
-		db.prepare(LINK_SELECT),
+		db.prepare(`${LINK_SELECT} ${LINK_ORDER}`),
 	]);
 	return toSigwKeys(
 		(keys?.results ?? []) as SigwKeyRow[],
@@ -305,7 +309,7 @@ export async function getSigwKey(
 		db
 			.prepare(`${SIGW_KEY_SELECT} WHERE s.id = ? AND s.deleted_at IS NULL`)
 			.bind(id),
-		db.prepare(`${LINK_SELECT} AND l.sigw_key_id = ?`).bind(id),
+		db.prepare(`${LINK_SELECT} AND l.sigw_key_id = ? ${LINK_ORDER}`).bind(id),
 	]);
 	return (
 		toSigwKeys(
@@ -351,7 +355,7 @@ function providerLabel(provider: ProviderId): string {
 	return PROVIDERS[provider]?.label ?? provider;
 }
 
-/** sigw_key_providers に結び付きを足すか、そのプロバイダの結び付きを差し替える文 */
+/** sigw_key_providers に結び付きを足す文 */
 function linkStatement(
 	db: D1Database,
 	sigwKeyId: string,
@@ -361,8 +365,7 @@ function linkStatement(
 ): D1PreparedStatement {
 	return db
 		.prepare(
-			`INSERT INTO sigw_key_providers (sigw_key_id, provider, provider_key_id, created_at) VALUES (?, ?, ?, ?)
-			 ON CONFLICT (sigw_key_id, provider) DO UPDATE SET provider_key_id = excluded.provider_key_id, created_at = excluded.created_at`,
+			"INSERT INTO sigw_key_providers (sigw_key_id, provider, provider_key_id, created_at) VALUES (?, ?, ?, ?)",
 		)
 		.bind(sigwKeyId, provider, providerKeyId, now);
 }
@@ -370,7 +373,7 @@ function linkStatement(
 /**
  * sigw キーを発行する。発行したトークン(平文)を返す。
  * トークンは、ハッシュ(中継の認証に使う)と、暗号化したもの(あとで表示するため。revealSigwKeyToken)を保存する。
- * apiKeys は、一緒に登録する API キー。プロバイダごとに1つまで。発行した人が、どのキーの所有者にもなる。
+ * apiKeys は、一緒に登録する API キー。同じプロバイダに2つ以上でもよい。発行した人が、どのキーの所有者にもなる。
  * API では0個でも発行できる(CLI は発行したあとで set-provider で登録する)。Web UI では1つ以上を求める
  */
 export async function createSigwKey(
@@ -380,15 +383,6 @@ export async function createSigwKey(
 ): Promise<{ id: string; token: string }> {
 	const settings = validateSettings(input);
 	const apiKeys = input.apiKeys.map(validateApiKey);
-	const seen = new Set<ProviderId>();
-	for (const apiKey of apiKeys) {
-		if (seen.has(apiKey.provider)) {
-			throw badRequest(
-				`${providerLabel(apiKey.provider)} の API キーは1つだけ入れてください`,
-			);
-		}
-		seen.add(apiKey.provider);
-	}
 	const id = newId();
 	const token = newToken(TOKEN_PREFIX.sigwKey);
 	const now = Date.now();
@@ -495,25 +489,37 @@ export async function updateSigwKey(
 		.run();
 }
 
-/**
- * sigw キーに、そのプロバイダの API キーを登録する。登録済みなら差し替え、前のキーは削除する。
- * 登録した人が、新しいキーの所有者になる。無効にした sigw キーには登録できない
- */
-export async function setSigwKeyProvider(
+/** API キーを変えられる sigw キーを引く。無効にした sigw キーの API キーは変えられない */
+async function requireActive(
 	db: D1Database,
-	encryptionSecret: string,
 	id: string,
 	actorId: string,
-	input: NewApiKey,
-): Promise<void> {
+): Promise<SigwKey> {
 	const key = await requireEditable(db, id, actorId);
 	if (key.revokedAt !== null) {
 		throw badRequest("無効にした sigw キーは変えられません");
 	}
-	const apiKey = validateApiKey(input);
-	const previous = key.providerKeys.find(
-		(item) => item.provider === apiKey.provider,
-	);
+	return key;
+}
+
+function touchStatement(
+	db: D1Database,
+	id: string,
+	now: number,
+): D1PreparedStatement {
+	return db
+		.prepare("UPDATE sigw_keys SET updated_at = ? WHERE id = ?")
+		.bind(now, id);
+}
+
+/** API キーを足す。登録した人が、新しいキーの所有者になる */
+async function linkNewKey(
+	db: D1Database,
+	encryptionSecret: string,
+	key: SigwKey,
+	actorId: string,
+	apiKey: ValidApiKey,
+): Promise<void> {
 	const now = Date.now();
 	const inserted = await insertProviderKey(
 		db,
@@ -523,16 +529,149 @@ export async function setSigwKeyProvider(
 	);
 	await db.batch([
 		inserted.statement,
-		linkStatement(db, id, apiKey.provider, inserted.id, now),
-		db
-			.prepare("UPDATE sigw_keys SET updated_at = ? WHERE id = ?")
-			.bind(now, id),
-		...deleteUnlinkedProviderKeys(db, previous ? [previous.id] : [], now),
+		linkStatement(db, key.id, apiKey.provider, inserted.id, now),
+		touchStatement(db, key.id, now),
 	]);
 }
 
 /**
- * sigw キーから、そのプロバイダの API キーを外して削除する。登録していなければ何もしない。
+ * previous を新しい API キーに差し替え、前のキーは削除する。結び付きの行はそのまま使うので、登録した順は変わらない
+ * (先頭のキーを差し替えても、新しいキーが先頭のままになる)
+ */
+async function replaceKey(
+	db: D1Database,
+	encryptionSecret: string,
+	key: SigwKey,
+	actorId: string,
+	previous: LinkedProviderKey,
+	apiKey: ValidApiKey,
+): Promise<void> {
+	const now = Date.now();
+	const inserted = await insertProviderKey(
+		db,
+		encryptionSecret,
+		{ ...apiKey, ownerId: actorId, label: key.purpose },
+		now,
+	);
+	await db.batch([
+		inserted.statement,
+		db
+			.prepare(
+				"UPDATE sigw_key_providers SET provider_key_id = ? WHERE sigw_key_id = ? AND provider_key_id = ?",
+			)
+			.bind(inserted.id, key.id, previous.id),
+		touchStatement(db, key.id, now),
+		...deleteUnlinkedProviderKeys(db, [previous.id], now),
+	]);
+}
+
+async function unlinkKey(
+	db: D1Database,
+	id: string,
+	providerKeyId: string,
+): Promise<void> {
+	const now = Date.now();
+	await db.batch([
+		db
+			.prepare(
+				"DELETE FROM sigw_key_providers WHERE sigw_key_id = ? AND provider_key_id = ?",
+			)
+			.bind(id, providerKeyId),
+		touchStatement(db, id, now),
+		...deleteUnlinkedProviderKeys(db, [providerKeyId], now),
+	]);
+}
+
+/** プロバイダだけで API キーを指すとき、そのプロバイダのキーを引く。2本以上あれば、どれか決められないので断る */
+function onlyKeyOf(
+	key: SigwKey,
+	provider: ProviderId,
+): LinkedProviderKey | undefined {
+	const [first, ...rest] = key.providerKeys.filter(
+		(item) => item.provider === provider,
+	);
+	if (rest.length > 0) {
+		throw badRequest(
+			`${providerLabel(provider)} の API キーが${rest.length + 1}本あります。どのキーかを指定してください(CLI では --api-key <末尾4文字>。古い CLI は sigw update で最新の版にしてください)`,
+		);
+	}
+	return first;
+}
+
+function requireLinkedKey(
+	key: SigwKey,
+	providerKeyId: string,
+): LinkedProviderKey {
+	const linked = key.providerKeys.find((item) => item.id === providerKeyId);
+	if (!linked) {
+		throw notFound("API キーが見つかりません");
+	}
+	return linked;
+}
+
+/** sigw キーに API キーを足す。同じプロバイダに何本でも登録できる */
+export async function addSigwKeyProviderKey(
+	db: D1Database,
+	encryptionSecret: string,
+	id: string,
+	actorId: string,
+	input: NewApiKey,
+): Promise<void> {
+	const key = await requireActive(db, id, actorId);
+	const apiKey = validateApiKey(input);
+	await linkNewKey(db, encryptionSecret, key, actorId, apiKey);
+}
+
+/** API キーを1本選んで差し替える。プロバイダは変えられない */
+export async function replaceSigwKeyProviderKey(
+	db: D1Database,
+	encryptionSecret: string,
+	id: string,
+	actorId: string,
+	providerKeyId: string,
+	input: Omit<NewApiKey, "provider">,
+): Promise<void> {
+	const key = await requireActive(db, id, actorId);
+	const previous = requireLinkedKey(key, providerKeyId);
+	const apiKey = validateApiKey({ ...input, provider: previous.provider });
+	await replaceKey(db, encryptionSecret, key, actorId, previous, apiKey);
+}
+
+/** API キーを1本選んで外し、削除する */
+export async function removeSigwKeyProviderKey(
+	db: D1Database,
+	id: string,
+	actorId: string,
+	providerKeyId: string,
+): Promise<void> {
+	const key = await requireActive(db, id, actorId);
+	requireLinkedKey(key, providerKeyId);
+	await unlinkKey(db, id, providerKeyId);
+}
+
+/**
+ * sigw キーに、そのプロバイダの API キーを登録する。登録済みなら差し替え、前のキーは削除する。
+ * 2本以上あれば 400。登録した人が、新しいキーの所有者になる。無効にした sigw キーには登録できない
+ */
+export async function setSigwKeyProvider(
+	db: D1Database,
+	encryptionSecret: string,
+	id: string,
+	actorId: string,
+	input: NewApiKey,
+): Promise<void> {
+	const key = await requireActive(db, id, actorId);
+	const apiKey = validateApiKey(input);
+	const previous = onlyKeyOf(key, apiKey.provider);
+	if (previous) {
+		await replaceKey(db, encryptionSecret, key, actorId, previous, apiKey);
+	} else {
+		await linkNewKey(db, encryptionSecret, key, actorId, apiKey);
+	}
+}
+
+/**
+ * sigw キーから、そのプロバイダの API キーを外して削除する。登録していなければ何もしない。2本以上あれば 400。
  * 最後の1つも外せる(sigw キーは「API キーが未登録」になる)
  */
 export async function removeSigwKeyProvider(
@@ -544,26 +683,11 @@ export async function removeSigwKeyProvider(
 	if (!isProviderId(provider)) {
 		throw badRequest(`プロバイダ ${provider} には対応していません`);
 	}
-	const key = await requireEditable(db, id, actorId);
-	if (key.revokedAt !== null) {
-		throw badRequest("無効にした sigw キーは変えられません");
+	const key = await requireActive(db, id, actorId);
+	const current = onlyKeyOf(key, provider);
+	if (current) {
+		await unlinkKey(db, id, current.id);
 	}
-	const current = key.providerKeys.find((item) => item.provider === provider);
-	if (!current) {
-		return;
-	}
-	const now = Date.now();
-	await db.batch([
-		db
-			.prepare(
-				"DELETE FROM sigw_key_providers WHERE sigw_key_id = ? AND provider = ?",
-			)
-			.bind(id, provider),
-		db
-			.prepare("UPDATE sigw_keys SET updated_at = ? WHERE id = ?")
-			.bind(now, id),
-		...deleteUnlinkedProviderKeys(db, [current.id], now),
-	]);
 }
 
 /**

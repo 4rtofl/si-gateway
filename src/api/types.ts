@@ -37,7 +37,7 @@ export interface MeJson {
 }
 
 /**
- * sigw キーに登録した API キー(プロバイダキー)。sigw キー1つに、プロバイダごとに1つまで。
+ * sigw キーに登録した API キー(プロバイダキー)。同じプロバイダに何本でも登録できる。
  * キーそのものは返さず、末尾4文字だけを返す
  */
 export interface LinkedProviderKeyJson {
@@ -57,7 +57,7 @@ export interface LinkedProviderKeyJson {
 
 export interface SigwKeyJson {
 	id: string;
-	/** 登録した API キー。プロバイダの並び(openai、anthropic、xai、openrouter、typesafe)の順 */
+	/** 登録した API キー。プロバイダの並び(openai、anthropic、xai、openrouter、typesafe)の順で、同じプロバイダの中では登録した順 */
 	providerKeys: LinkedProviderKeyJson[];
 	createdBy: string;
 	createdByName: string;
@@ -97,7 +97,7 @@ export interface SigwKeyApiKeyInput {
 }
 
 export interface SigwKeyInput {
-	/** 発行のときに登録する API キー。プロバイダごとに1つまで。0個でもよい。変更(PATCH)では使わない */
+	/** 発行のときに登録する API キー。同じプロバイダに2つ以上でも、0個でもよい。変更(PATCH)では使わない */
 	apiKeys?: SigwKeyApiKeyInput[];
 	purpose: string;
 	/** 空の配列か null なら制限なし */

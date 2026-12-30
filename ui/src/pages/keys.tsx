@@ -124,7 +124,7 @@ function SigwKeySheet({
 
 /**
  * 一覧から sigw キーを編集するシート。発行のシートと同じ形で、今の値を入れておく。
- * 設定を保存してから、API キーを入れたプロバイダごとに登録・差し替えする。外すのは、キーの詳細の画面でする
+ * 設定を保存してから、入れた API キーを足す。差し替えと外すのは、キーの詳細の画面でする
  */
 function SigwKeyEditSheet({
 	target,
@@ -163,7 +163,7 @@ function SigwKeyEditSheet({
 									changed = true;
 									for (const { provider, ...value } of apiKeys ?? []) {
 										await api(`/sigw-keys/${target.id}/providers/${provider}`, {
-											method: "PUT",
+											method: "POST",
 											body: value,
 										});
 									}

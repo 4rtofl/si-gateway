@@ -33,7 +33,7 @@ export function ApiKeyInput({
 	label: string;
 	/** プロバイダの、API キーを発行する画面 */
 	keysUrl?: string;
-	hint: string;
+	hint?: string;
 	placeholder?: string;
 	apiKey: string;
 	onChange: (apiKey: string) => void;
@@ -69,7 +69,7 @@ function initialDate(ms: number | null | undefined): Date | null {
 /**
  * sigw キーの発行と変更に使うフォーム。apiKeyMode を渡すと、プロバイダごとに API キーを入れられる。
  * - "issue": 発行のとき。1つ以上入れる
- * - "edit": 一覧の「編集」のとき。入れたプロバイダだけ登録・差し替えする。0個でもよい。外すのは、キーの詳細の画面でする
+ * - "edit": 一覧の「編集」のとき。入れた API キーを、今のキーに足す。0個でもよい。差し替えと外すのは、キーの詳細の画面でする
  *
  * 入れた API キーは input.apiKeys で渡す。apiKeyMode がなければ undefined
  */
@@ -86,8 +86,8 @@ export function SigwKeyForm({
 }) {
 	const { me } = useMe();
 	const toast = useToast();
-	// プロバイダごとの API キー。空のプロバイダは登録しない
-	const [apiKeys, setApiKeys] = useState<Record<string, string>>({});
+	// プロバイダごとの API キーの入力欄。空の欄は登録しない
+	const [apiKeys, setApiKeys] = useState<Record<string, string[]>>({});
 	// Org ユーザーを識別する。一度入れたら外せないので、入っていたらチェックボックスを変えられなくする
 	const [delegatedOnly, setDelegatedOnly] = useState(
 		initial?.delegatedOnly ?? false,
@@ -110,8 +110,10 @@ export function SigwKeyForm({
 	const submit = async (event: FormEvent) => {
 		event.preventDefault();
 		const entered: SigwKeyApiKeyInput[] = Object.entries(apiKeys)
-			.filter(([, apiKey]) => apiKey.trim() !== "")
-			.map(([provider, apiKey]) => ({ provider, apiKey: apiKey.trim() }));
+			.flatMap(([provider, values]) =>
+				values.map((apiKey) => ({ provider, apiKey: apiKey.trim() })),
+			)
+			.filter(({ apiKey }) => apiKey !== "");
 		if (apiKeyMode === "issue" && entered.length === 0) {
 			toast("API キーを1つ以上入れてください。", "error");
 			return;
@@ -139,30 +141,52 @@ export function SigwKeyForm({
 					// 編集のときだけ、登録済みのキーを出す
 					const registered =
 						apiKeyMode === "edit"
-							? initial?.providerKeys.find(
+							? (initial?.providerKeys.filter(
 									(providerKey) => providerKey.provider === provider.id,
-								)
-							: undefined;
+								) ?? [])
+							: [];
+					const values = apiKeys[provider.id] ?? [""];
+					const setValues = (next: string[]) =>
+						setApiKeys((current) => ({ ...current, [provider.id]: next }));
+					const hint =
+						registered.length === 0
+							? "空なら、このプロバイダは呼べません。2本以上入れると、呼び出しごとに無作為に選びます。登録したあとは、末尾4文字しか表示しません。"
+							: "入れると、今のキーに足します。差し替えと外すのは、キーの詳細の画面でできます。";
 					return (
-						<ApiKeyInput
-							key={provider.id}
-							label={`${provider.label} の API キー`}
-							keysUrl={provider.keysUrl}
-							hint={
-								registered
-									? "空のままなら、今のキーを使い続けます。入れると差し替え、今のキーは削除します。"
-									: "空なら、このプロバイダは呼べません。登録したあとは、末尾4文字しか表示しません。"
-							}
-							placeholder={
-								registered
-									? `末尾 ${registered.keyLast4}(${registered.ownerName})`
-									: undefined
-							}
-							apiKey={apiKeys[provider.id] ?? ""}
-							onChange={(next) =>
-								setApiKeys((current) => ({ ...current, [provider.id]: next }))
-							}
-						/>
+						<div key={provider.id} className="space-y-2">
+							{values.map((value, index) => (
+								<ApiKeyInput
+									// 欄は末尾に足すだけで、並べ替えも途中の削除もしない
+									// biome-ignore lint/suspicious/noArrayIndexKey: 上のとおり、番号が欄を決める
+									key={index}
+									label={`${provider.label} の API キー${index > 0 ? `(${index + 1}本目)` : ""}`}
+									keysUrl={provider.keysUrl}
+									hint={index === values.length - 1 ? hint : undefined}
+									placeholder={
+										index === 0 && registered.length > 0
+											? registered
+													.map(
+														(key) => `末尾 ${key.keyLast4}(${key.ownerName})`,
+													)
+													.join("、")
+											: undefined
+									}
+									apiKey={value}
+									onChange={(next) =>
+										setValues(
+											values.map((item, i) => (i === index ? next : item)),
+										)
+									}
+								/>
+							))}
+							<Button
+								variant="secondary"
+								size="sm"
+								onClick={() => setValues([...values, ""])}
+							>
+								入力欄を増やす
+							</Button>
+						</div>
 					);
 				})}
 			<Field label="目的">

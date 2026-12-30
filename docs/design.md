@@ -73,7 +73,7 @@ sgk_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.sgu_yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 
 | 設定                     | 中身                                                                                        |
 | ------------------------ | ------------------------------------------------------------------------------------------- |
-| API キー                 | 中継に使うプロバイダキー。プロバイダごとに1つまで。発行後も登録・差し替え・外すができる     |
+| API キー                 | 中継に使うプロバイダキー。同じプロバイダに何本でも登録できる。発行後も変えられる            |
 | 目的                     | 自由な名前(例「記事要約バッチ」)                                                            |
 | 使えるモデル             | 空なら制限なし。`*` を使ったパターンを並べられる(例 `claude-sonnet-*`)                      |
 | 月の上限額(USD)          | 3人と、全プロバイダの合計。日本時間の月ごとに数える。空なら上限なし                         |
@@ -85,6 +85,7 @@ sgk_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.sgu_yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 - 発行は誰でもできる。Web UI では、発行するときに API キーを1つ以上入れる。API(と CLI の `sigw keys create`)は API キーなしでも発行でき、あとから登録する
 - API キーは、登録した sigw キーだけのもの。API キーを貼り付けるたびに `provider_keys` に新しい行を作り、その sigw キーにだけ結び付ける(`sigw_key_providers`)。名前(`label`)には sigw キーの目的を入れる。画面には出さない
 - API キーを登録した人が、そのキーの所有者になる。精算では、所有者がおごった人になる(6)
+- API キーは、同じプロバイダのものでも、1つの sigw キーに何本でも登録できる。中継では、呼び出しごとに選ぶ(4.7)
 - 「Org ユーザーを識別する」(`sigw_keys.delegated_only`。API では `delegatedOnly`)は、sigw キーの設定。発行のときにも、あとからの変更でも入れられるが、外せない(4.5)。0011 より前は API キーごとの「代理専用」だった
 - 「Daichoo の精算に含めない」(`sigw_keys.settlement_excluded`。API では `settlementExcluded`)も、sigw キーの設定。発行のときにも、あとからの変更でも、入れたり外したりできる。使用量の記録と、月の上限額の判定は変わらない。中継では見ないので、変えた結果は精算のときに効く(6)
 - 次のことができるのは、sigw キーを発行した人と、その sigw キーに API キーを登録した人(`canEditSigwKey`。API の応答の `editable`)
@@ -92,18 +93,22 @@ sgk_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.sgu_yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
   - API キーの登録、差し替え、外す。無効にした sigw キーでは、どれもできない
   - トークンの表示(下の「トークンの表示」)
 - 差し替えると、新しいキーを結び付け、前のキーは外して削除する(3.3)。外したキーも削除する。最後の1つも外せる。外すと、状態は「API キーが未登録」になる
+- 同じプロバイダに2本以上あるときは、1本ずつ選んで差し替えたり外したりする。差し替えても、登録した順は変わらない
 - 登録・差し替え・外した結果が中継に届くまで、最大30秒かかる(4.3)
 - 0009 より前に無効にしたプロバイダキーは、そのまま残る。そのプロバイダだけを呼べない。新しく無効にする操作はない
 
 API は次のとおりです。キーそのものは返さず、末尾4文字(`keyLast4`)だけを返します。
 
-| API                                             | 中身                                                                                                                                                                                                     |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /api/sigw-keys`                           | 発行。`apiKeys: [{ provider, apiKey }]` で API キーも登録する。`delegatedOnly` で Org ユーザーを識別する。`settlementExcluded` で Daichoo の精算に含めない。前の CLI の形(`providerKeyIds`)は 400 で断る |
-| `PATCH /api/sigw-keys/:id`                      | 設定の変更。`delegatedOnly` を送らなければ変えない。`true` にしたキーに `false` を送ると 400。`settlementExcluded` も、送らなければ変えない                                                              |
-| `PUT /api/sigw-keys/:id/providers/:provider`    | そのプロバイダの API キーを登録する(本文は `apiKey`)。登録済みなら差し替える                                                                                                                             |
-| `DELETE /api/sigw-keys/:id/providers/:provider` | そのプロバイダの API キーを外して削除する。登録していなければ何もしない                                                                                                                                  |
-| `POST /api/sigw-keys/:id/token`                 | sigw キーのトークンを返す(`{"token": "sgk_…"}`)。下の「トークンの表示」                                                                                                                                  |
+| API                                                      | 中身                                                                                                                                                                                                     |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/sigw-keys`                                    | 発行。`apiKeys: [{ provider, apiKey }]` で API キーも登録する。`delegatedOnly` で Org ユーザーを識別する。`settlementExcluded` で Daichoo の精算に含めない。前の CLI の形(`providerKeyIds`)は 400 で断る |
+| `PATCH /api/sigw-keys/:id`                               | 設定の変更。`delegatedOnly` を送らなければ変えない。`true` にしたキーに `false` を送ると 400。`settlementExcluded` も、送らなければ変えない                                                              |
+| `POST /api/sigw-keys/:id/providers/:provider`            | API キーを足す(本文は `apiKey`)。登録済みでも、もう1本足す                                                                                                                                               |
+| `PUT /api/sigw-keys/:id/providers/:provider`             | そのプロバイダの API キーを登録する(本文は `apiKey`)。登録済みなら差し替える。2本以上あれば 400                                                                                                          |
+| `DELETE /api/sigw-keys/:id/providers/:provider`          | そのプロバイダの API キーを外して削除する。登録していなければ何もしない。2本以上あれば 400                                                                                                               |
+| `PUT /api/sigw-keys/:id/provider-keys/:providerKeyId`    | API キーを1本選んで差し替える(本文は `apiKey`)                                                                                                                                                           |
+| `DELETE /api/sigw-keys/:id/provider-keys/:providerKeyId` | API キーを1本選んで外し、削除する                                                                                                                                                                        |
+| `POST /api/sigw-keys/:id/token`                          | sigw キーのトークンを返す(`{"token": "sgk_…"}`)。下の「トークンの表示」                                                                                                                                  |
 
 API キーごとの `delegatedOnly: true`(0011 より前の CLI の `--delegated-only`)は、400 で断ります。黙って無視すると、Bobert の Vault のあるワークスペースのキーを、個人トークンで使えるキーとして登録してしまうためです。
 
@@ -120,7 +125,7 @@ sigw キーのトークンは、発行したあとでも、Web UI のキーの�
 - 0012 より前に発行した sigw キーは、ハッシュしか残っていないので表示できない(`tokenRevealable` が `false`。API は 400)。トークンが分からなくなったときは、新しい sigw キーを発行する
 - CLI には、トークンを表示するコマンドはない
 
-前のプロバイダキーの API(`/api/provider-keys*`)と、プロバイダキーを足し外しする API(`/api/sigw-keys/:id/provider-keys*`)は、0009 でなくしました。前の CLI からは使えないので、`sigw update` で最新の版にします。
+前のプロバイダキーの API(`/api/provider-keys*`)と、プロバイダキーを足し外しする API(`POST /api/sigw-keys/:id/provider-keys` など)は、0009 でなくしました。前の CLI からは使えないので、`sigw update` で最新の版にします。
 
 ### 3.3 キーの削除
 
@@ -289,6 +294,30 @@ Org のリポジトリの GitHub Actions(Claude Code の Action など)から、
 
 取り替えは、このリポジトリの `github-action/`(`uses: 4rtofl/si-gateway/github-action@main`)がする。出力の `api-key` を、クライアントの API キーに渡す。
 
+### 4.7 API キーの選び方
+
+1つの sigw キーに、同じプロバイダの API キーが2本以上あるときは、呼び出しごとに1本を選びます(`src/proxy/pick-key.ts`)。無効なキーは選びません。使用量は、選んだキーと、その持ち主で記録します。精算の相手も、呼び出しごとに変わります。上から順に、当てはまるものを使います。
+
+| 呼び出し                                                                     | 使うキー                         |
+| ---------------------------------------------------------------------------- | -------------------------------- |
+| 前の応答の続き(OpenAI と xAI の Responses API、OpenRouter の生成の照会)      | その応答を作ったキー             |
+| ほかの呼び出しとつながりのない推論(Chat Completions、Messages、埋め込みなど) | 無作為に選ぶ                     |
+| そのほか(ファイル、コンテナー、Managed Agents、モデルの一覧など)             | 先頭のキー(いちばん先に登録した) |
+
+- 無作為に選ぶパスは `INFERENCE_PATHS` に並べる。ここにないパスは、先頭のキーを使う
+- 推論のパスでも、アカウントにあるものを使うか作るリクエストは、先頭のキーを使う。ファイルやベクトルストアの ID、`container`、`conversation`、保存したプロンプト、微調整したモデル(`ft:`)、コードの実行のツール、Anthropic の `20260209` 以降の Web 検索・取得、Chat Completions の `store`・`deferred`・音声の応答が当てはまる
+- 先頭のキーに決めておくのは、こうしたものが、作ったキーのアカウント(ワークスペース)にしかなく、別のキーでは見つからないため。先頭のキーを外すと、次に古いキーが先頭になり、前のアカウントのものは使えなくなる
+- 選んだキーがエラー(429 や残高切れ)を返しても、別のキーでは送り直さない。応答はそのままクライアントに返す
+- プロンプトキャッシュはアカウント(ワークスペース)ごとなので、別のアカウントのキーを混ぜると、キャッシュに当たりにくくなる
+
+#### 前の応答の続き
+
+OpenAI と xAI の Responses API では、`previous_response_id` の応答も、送り返す推論(`encrypted_content`)も、作ったキーのアカウントでしか使えません。そこで、同じプロバイダのキーが2本以上あるときは、応答の ID、出力の項目の ID、暗号化した中身のハッシュを `provider_key_refs` に記録し、続きの呼び出しと `/v1/responses/{id}` を同じキーに送ります。会話の始まりは無作為に選ばれ、そのあとは同じキーのままです。
+
+- 記録は、応答を返し終えてから行う。次の呼び出しが先に届くことがあるので、見つからなければ 0.3 秒待って1回だけ探し直す。それでもなければ、先頭のキーを使う
+- 続きと、先頭のキーのもの(ファイルなど)の両方を使うリクエストは、続きを優先する。会話の途中からファイルの ID を使うと、見つからないことがある
+- 記録は30日で消す(毎日0時台の Cron)
+
 ## 5. 使用量と料金
 
 ### 5.1 使用量の取り出し
@@ -430,8 +459,9 @@ OAuth 2.0 のデバイス認可(RFC 8628)と同じ流れです。手元のポー
 ```sh
 sigw keys
 sigw keys create --purpose "記事要約" --limit 20 --models "gpt-5*"
+sigw keys add-provider <sigw キーの id> anthropic   # API キーを足す。同じプロバイダに何本でも登録できる
 sigw keys set-provider <sigw キーの id> anthropic   # API キーは標準入力から読む。登録済みなら差し替える
-sigw keys remove-provider <sigw キーの id> anthropic   # 外して削除する。--yes なら聞かない
+sigw keys remove-provider <sigw キーの id> anthropic   # 外して削除する。--yes なら聞かない。2本以上あれば --api-key <末尾4文字> で選ぶ(set-provider も同じ)
 sigw keys delete <sigw キーの id>        # 確かめてから削除する。--yes なら聞かない
 sigw personal-tokens create --name "ノート PC"   # 個人トークンを発行する
 sigw personal-tokens rotate <個人トークンの id>  # 発行し直す。--yes なら聞かない
@@ -450,7 +480,8 @@ sigw settle preview 2026-11
 | `github_tokens`      | GitHub Actions の OIDC トークンと取り替えたトークン(4.6)。ハッシュ、sigw キー、利用者、GitHub のユーザー、リポジトリ、期限                                                                                               |
 | `provider_keys`      | プロバイダ、所有者、暗号化したキー(AES-GCM)、末尾4文字、削除した時刻。`delegated_only` は 0011 から使わない                                                                                                              |
 | `sigw_keys`          | 目的、トークンのハッシュ、暗号化したトークン(`encrypted_token`。0012 から)、制限、Org ユーザーを識別するか(`delegated_only`)、Daichoo の精算に含めないか(`settlement_excluded`。0013 から)、無効化した時刻、削除した時刻 |
-| `sigw_key_providers` | sigw キーとプロバイダキーの結び付き。主キーは sigw キーとプロバイダの組で、プロバイダごとに1つまで。0009 からは、プロバイダキー1つを1つの sigw キーにだけ結び付ける                                                      |
+| `sigw_key_providers` | sigw キーとプロバイダキーの結び付き。主キーは sigw キーとプロバイダキーの組。同じプロバイダに何本でもよい。0009 からは、プロバイダキー1つを1つの sigw キーにだけ結び付ける                                               |
+| `provider_key_refs`  | 応答の続きの手がかり(応答の ID、出力の項目の ID、暗号化した推論のハッシュ)と、応答を作ったプロバイダキー(4.7)。同じプロバイダのキーが2本以上あるときだけ記録し、30日で消す                                               |
 | `usage_events`       | 呼び出し1回が1行。利用者、sigw キー、使ったプロバイダキーと所有者、モデル、トークン数、料金、状態、所要時間、入口(`via`)                                                                                                 |
 | `agent_sessions`     | Managed Agents のセッション。作った利用者と sigw キー、入口(`via`)、前回読んだ usage の累計、読むのをやめた時刻                                                                                                          |
 | `model_prices`       | プロバイダとモデルごとの単価。出所(`litellm` か `manual`)                                                                                                                                                                |
@@ -470,6 +501,8 @@ sigw settle preview 2026-11
 `0013` で、`sigw_keys` に `settlement_excluded` を足しました(3.2、6)。列を足すだけで、表は作り直していません。今までの sigw キーは 0(精算に含める)のままです。`settlements.lines` の JSON には、0013 から `excludedNano` が入ります。0013 より前に精算した月は、0 として読みます。
 
 `0009` で、API キーを sigw キーごとに登録する形にしました(3.2)。表は変えていません。削除した sigw キーの結び付きを消し、どの sigw キーにも結び付いていないプロバイダキーを、3.3 と同じ形で削除しています。動いている Managed Agents のセッションのキーは、暗号化したキーを残し、セッションが終わってから Cron が消します。2つ以上の sigw キーに結び付いたプロバイダキーは、そのまま残しています。
+
+`0014` で、同じプロバイダの API キーを何本でも登録できるように、`sigw_key_providers` の主キーを変え、`provider_key_refs` を足しました(3.2、4.7)。表は作り直しましたが、今までの結び付きはそのまま移しています。
 
 ## 10. 安全のための決めごと
 

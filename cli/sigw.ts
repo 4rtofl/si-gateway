@@ -86,9 +86,13 @@ const HELP = `sigw の CLI ${VERSION}
   keys update <ID> [--purpose 目的] [--models a,b|""] [--limit USD|""] [--expires YYYY-MM-DD|""] [--org-users]
                    [--exclude-settlement|--include-settlement]
                                       --include-settlement: Daichoo の精算に含める(--exclude-settlement を外す)
-  keys set-provider <ID> <プロバイダ>  sigw キーに、そのプロバイダの API キーを登録する(キーは標準入力から読む。登録済みなら差し替える)
-  keys remove-provider <ID> <プロバイダ> [--yes]
+  keys add-provider <ID> <プロバイダ>  sigw キーに、API キーを足す(キーは標準入力から読む)。同じプロバイダに2本以上あれば、呼び出しごとに無作為に選ぶ
+  keys set-provider <ID> <プロバイダ> [--api-key 末尾4文字]
+                                      sigw キーに、そのプロバイダの API キーを登録する(キーは標準入力から読む。登録済みなら差し替える)
+                                      --api-key: 2本以上あるとき、差し替えるキーを選ぶ
+  keys remove-provider <ID> <プロバイダ> [--api-key 末尾4文字] [--yes]
                                       sigw キーから、そのプロバイダの API キーを外して削除する(元には戻せない)
+                                      --api-key: 2本以上あるとき、外すキーを選ぶ
   keys revoke <ID>                    sigw キーを無効にする
   keys delete <ID> [--yes]            sigw キーを削除する(元には戻せない)
 
@@ -468,6 +472,39 @@ function keyInput(options: Options, base?: SigwKeyJson): SigwKeyInput {
 	};
 }
 
+/**
+ * API キーの差し替えと外すときのパス。--api-key(末尾4文字)があれば、そのキーを選ぶ。
+ * なければプロバイダだけで指し、2本以上あるときはサーバーが断る
+ */
+async function providerKeyPath(
+	config: Config,
+	sigwKeyId: string,
+	provider: string,
+	last4: string | undefined,
+): Promise<string> {
+	if (last4 === undefined) {
+		return `/sigw-keys/${sigwKeyId}/providers/${provider}`;
+	}
+	const key = await request<SigwKeyJson>(
+		config,
+		"GET",
+		`/sigw-keys/${sigwKeyId}`,
+	);
+	const matched = key.providerKeys.filter(
+		(item) => item.provider === provider && item.keyLast4 === last4,
+	);
+	const [found] = matched;
+	if (!found) {
+		throw new Error(`末尾 ${last4} の ${provider} の API キーはありません`);
+	}
+	if (matched.length > 1) {
+		throw new Error(
+			`末尾 ${last4} の ${provider} の API キーが2本以上あります。Web UI のキーの詳細で選んでください`,
+		);
+	}
+	return `/sigw-keys/${sigwKeyId}/provider-keys/${found.id}`;
+}
+
 function printKeys(keys: SigwKeyJson[]): void {
 	table(
 		["ID", "目的", "状態", "API キー", "発行", "今月", "上限", "期限"],
@@ -572,6 +609,7 @@ async function main(): Promise<void> {
 			by: { type: "string" },
 			user: { type: "string" },
 			key: { type: "string" },
+			"api-key": { type: "string" },
 			model: { type: "string" },
 			name: { type: "string" },
 			q: { type: "string" },
@@ -774,23 +812,41 @@ async function main(): Promise<void> {
 				console.log("保存しました。反映まで最大30秒かかります。");
 				return;
 			}
+			if (sub === "add-provider" && arg1 && arg2) {
+				const apiKey = await prompt(`${arg2} の API キー: `);
+				await call("POST", `/sigw-keys/${arg1}/providers/${arg2}`, { apiKey });
+				console.log("登録しました");
+				return;
+			}
 			if (sub === "set-provider" && arg1 && arg2) {
 				if (values["delegated-only"]) {
 					throw new Error(
 						"--delegated-only はなくなりました。代理専用は sigw キーの設定です。sigw keys update <ID> --org-users で入れてください",
 					);
 				}
+				const path = await providerKeyPath(
+					config,
+					arg1,
+					arg2,
+					values["api-key"],
+				);
 				const apiKey = await prompt(`${arg2} の API キー: `);
-				await call("PUT", `/sigw-keys/${arg1}/providers/${arg2}`, { apiKey });
+				await call("PUT", path, { apiKey });
 				console.log("登録しました");
 				return;
 			}
 			if (sub === "remove-provider" && arg1 && arg2) {
+				const path = await providerKeyPath(
+					config,
+					arg1,
+					arg2,
+					values["api-key"],
+				);
 				if (!(await confirmDelete(values))) {
 					process.exitCode = 1;
 					return;
 				}
-				await call("DELETE", `/sigw-keys/${arg1}/providers/${arg2}`);
+				await call("DELETE", path);
 				console.log("外しました");
 				return;
 			}

@@ -276,21 +276,36 @@ export function isInterestingEvent(data: string, needModel: boolean): boolean {
 	);
 }
 
+/** 使用量のほかに、応答のイベントを見るもの(pick-key.ts の RefCollector) */
+export interface EventObserver {
+	/** このイベントを JSON として読む必要があるか */
+	wants(data: string): boolean;
+	onEvent(event: unknown): void;
+}
+
 /** SSE のストリームを最後まで読み、使用量を返す */
 export async function collectFromSse(
 	stream: ReadableStream<Uint8Array>,
 	style: UsageStyle,
+	observer: EventObserver | null = null,
 ): Promise<UsageReport> {
 	const collector = new UsageCollector(style);
 	const parser = new SseParser((data) => {
 		if (data === "[DONE]") {
 			return;
 		}
-		if (!isInterestingEvent(data, collector.result().model === null)) {
+		const forUsage = isInterestingEvent(
+			data,
+			collector.result().model === null,
+		);
+		const forObserver = observer?.wants(data) ?? false;
+		if (!forUsage && !forObserver) {
 			return;
 		}
 		try {
-			collector.onEvent(JSON.parse(data));
+			const event: unknown = JSON.parse(data);
+			if (forUsage) collector.onEvent(event);
+			if (forObserver) observer?.onEvent(event);
 		} catch {
 			// JSON でないイベントは読み飛ばす
 		}
@@ -312,10 +327,16 @@ export async function collectFromSse(
 }
 
 /** JSON の本文から使用量を返す。JSON でなければ、使用量なしとして返す */
-export function collectFromJson(text: string, style: UsageStyle): UsageReport {
+export function collectFromJson(
+	text: string,
+	style: UsageStyle,
+	observer: EventObserver | null = null,
+): UsageReport {
 	const collector = new UsageCollector(style);
 	try {
-		collector.onBody(JSON.parse(text));
+		const body: unknown = JSON.parse(text);
+		collector.onBody(body);
+		observer?.onEvent(body);
 	} catch {
 		// JSON でない(音声のファイルなど)
 	}

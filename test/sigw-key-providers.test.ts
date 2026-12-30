@@ -462,16 +462,8 @@ describe("sigw キーの API キーの登録・差し替え・外す(API)", () =
 		expect(await decrypt(String(rows[0]?.id))).toBe("sk-ant-secret-abcd");
 	});
 
-	it("発行のときの API キーは、プロバイダごとに1つまで。0個でも発行できる。前の CLI の形は断る", async () => {
+	it("発行のときの API キーは、同じプロバイダに2つ以上でも、0個でもよい。前の CLI の形は断る", async () => {
 		const { db, call, settings, get } = await apiSetup();
-		const twoAnthropic = await call(U1, "POST", "/sigw-keys", {
-			...settings,
-			apiKeys: [
-				{ provider: "anthropic", apiKey: "sk-ant-1-aaaaaa" },
-				{ provider: "anthropic", apiKey: "sk-ant-2-bbbbbb" },
-			],
-		});
-		expect(twoAnthropic.status).toBe(400);
 		const unknown = await call(U1, "POST", "/sigw-keys", {
 			...settings,
 			apiKeys: [{ provider: "gemini", apiKey: "sk-gem-aaaaaaaa" }],
@@ -485,6 +477,24 @@ describe("sigw キーの API キーの登録・差し替え・外す(API)", () =
 		expect(db.rows("SELECT COUNT(*) AS n FROM sigw_keys")).toEqual([{ n: 0 }]);
 		expect(db.rows("SELECT COUNT(*) AS n FROM provider_keys")).toEqual([
 			{ n: 0 },
+		]);
+
+		const two = await call(U1, "POST", "/sigw-keys", {
+			...settings,
+			apiKeys: [
+				{ provider: "openrouter", apiKey: "sk-or-1-aaaa" },
+				{ provider: "openrouter", apiKey: "sk-or-2-bbbb" },
+			],
+		});
+		expect(two.status).toBe(200);
+		expect(
+			(await get(U1, String(two.body.id))).providerKeys.map((item) => [
+				item.provider,
+				item.keyLast4,
+			]),
+		).toEqual([
+			["openrouter", "aaaa"],
+			["openrouter", "bbbb"],
 		]);
 
 		// CLI(sigw keys create)は API キーなしで発行し、あとで set-provider で登録する
@@ -609,6 +619,53 @@ describe("sigw キーの API キーの登録・差し替え・外す(API)", () =
 		]);
 		// 外したあとも、sigw キーは発行した人が変えられる
 		expect((await get(U1, id)).editable).toBe(true);
+	});
+
+	it("同じプロバイダの API キーは何本でも足せて、1本ずつ差し替え・外すができる", async () => {
+		const { db, call, issue, get } = await apiSetup();
+		const { id } = await issue();
+		const base = `/sigw-keys/${id}`;
+		const add = (user: string, provider: string, apiKey: string) =>
+			call(user, "POST", `${base}/providers/${provider}`, { apiKey });
+		const last4 = async () =>
+			(await get(U1, id)).providerKeys.map((item) => item.keyLast4);
+
+		expect((await add(U2, "anthropic", "sk-ant-second-BBBB")).status).toBe(403);
+		expect((await add(U1, "anthropic", "sk-ant-second-BBBB")).status).toBe(200);
+		expect((await add(U1, "anthropic", "sk-ant-third-CCCC")).status).toBe(200);
+		expect(await last4()).toEqual(["AAAA", "BBBB", "CCCC"]);
+
+		expect((await add(U1, "openrouter", "sk-or-first-DDDD")).status).toBe(200);
+		expect((await add(U1, "openrouter", "sk-or-second-EEEE")).status).toBe(200);
+
+		// プロバイダだけでは、どのキーか決められない
+		const provider = `${base}/providers/anthropic`;
+		expect(
+			(await call(U1, "PUT", provider, { apiKey: "sk-ant-xxxx-XXXX" })).status,
+		).toBe(400);
+		expect((await call(U1, "DELETE", provider)).status).toBe(400);
+		expect(await last4()).toEqual(["AAAA", "BBBB", "CCCC", "DDDD", "EEEE"]);
+
+		// 先頭のキーを差し替えても、先頭のまま
+		const [first, second] = (await get(U1, id)).providerKeys;
+		const one = (keyId?: string) => `${base}/provider-keys/${keyId}`;
+		const replacement = { apiKey: "sk-ant-new-FFFF" };
+		expect((await call(U2, "PUT", one(first?.id), replacement)).status).toBe(
+			403,
+		);
+		expect((await call(U1, "PUT", one("nope"), replacement)).status).toBe(404);
+		expect((await call(U1, "PUT", one(first?.id), replacement)).status).toBe(
+			200,
+		);
+		expect(await last4()).toEqual(["FFFF", "BBBB", "CCCC", "DDDD", "EEEE"]);
+
+		expect((await call(U1, "DELETE", one(second?.id))).status).toBe(200);
+		expect(await last4()).toEqual(["FFFF", "CCCC", "DDDD", "EEEE"]);
+		expect(
+			db.rows(
+				"SELECT key_hint FROM provider_keys WHERE deleted_at IS NOT NULL AND encrypted_key = '' ORDER BY key_hint",
+			),
+		).toEqual([{ key_hint: "…AAAA" }, { key_hint: "…BBBB" }]);
 	});
 
 	it("変えられるのは、発行した人と、API キーを登録した人", async () => {
