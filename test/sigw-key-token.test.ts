@@ -150,7 +150,7 @@ describe("sigw キーのトークンの表示", () => {
 		expect(await decryptText(SECRET, stored ?? "")).toBe(token);
 	});
 
-	it("API キーを登録した人も表示できる。どれにも関わらない人は 403", async () => {
+	it("発行した人だけが表示できる。API キーを登録した人も 403", async () => {
 		const { db, call, issue } = await setup();
 		const { id, token } = await issue();
 
@@ -173,9 +173,10 @@ describe("sigw キーのトークンの表示", () => {
 			id,
 			now,
 		);
-		expect((await call(U2, "POST", `/sigw-keys/${id}/token`)).body).toEqual({
+		expect((await call(U1, "POST", `/sigw-keys/${id}/token`)).body).toEqual({
 			token,
 		});
+		expect((await call(U2, "POST", `/sigw-keys/${id}/token`)).status).toBe(403);
 		expect((await call(U3, "POST", `/sigw-keys/${id}/token`)).status).toBe(403);
 	});
 

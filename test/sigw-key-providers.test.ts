@@ -536,10 +536,6 @@ describe("sigw キーの API キーの登録・差し替え・外す(API)", () =
 		const put = (user: string, provider: string, body: unknown) =>
 			call(user, "PUT", `/sigw-keys/${id}/providers/${provider}`, body);
 
-		// U2 は発行した人でも、API キーを登録した人でもない
-		expect(
-			(await put(U2, "openrouter", { apiKey: "sk-or-u2-key-0001" })).status,
-		).toBe(403);
 		expect(
 			(await put(U1, "gemini", { apiKey: "sk-gem-aaaaaaaa" })).status,
 		).toBe(400);
@@ -630,7 +626,6 @@ describe("sigw キーの API キーの登録・差し替え・外す(API)", () =
 		const last4 = async () =>
 			(await get(U1, id)).providerKeys.map((item) => item.keyLast4);
 
-		expect((await add(U2, "anthropic", "sk-ant-second-BBBB")).status).toBe(403);
 		expect((await add(U1, "anthropic", "sk-ant-second-BBBB")).status).toBe(200);
 		expect((await add(U1, "anthropic", "sk-ant-third-CCCC")).status).toBe(200);
 		expect(await last4()).toEqual(["AAAA", "BBBB", "CCCC"]);
@@ -668,59 +663,77 @@ describe("sigw キーの API キーの登録・差し替え・外す(API)", () =
 		).toEqual([{ key_hint: "…AAAA" }, { key_hint: "…BBBB" }]);
 	});
 
-	it("変えられるのは、発行した人と、API キーを登録した人", async () => {
+	it("ほかの人の sigw キーにも足せる。変えられるのは自分が足したキーだけで、sigw キーの設定は変えられない", async () => {
 		const { call, issue, get, settings } = await apiSetup();
 		const { id } = await issue();
-		const patch = (user: string) =>
-			call(user, "PATCH", `/sigw-keys/${id}`, { ...settings, purpose: "新" });
-		expect((await patch(U2)).status).toBe(403);
-		expect((await get(U2, id)).editable).toBe(false);
-
-		// U1 が、U2 から受け取ったキーを登録しても、所有者は U1。U2 は変えられないまま
-		await call(U1, "PUT", `/sigw-keys/${id}/providers/openai`, {
-			apiKey: "sk-openai-xxxxxxxx",
-		});
-		expect((await patch(U2)).status).toBe(403);
-
-		// U2 は、API キーの登録もできない
+		const base = `/sigw-keys/${id}`;
 		expect(
 			(
-				await call(U2, "PUT", `/sigw-keys/${id}/providers/xai`, {
-					apiKey: "sk-xai-xxxxxxxx",
+				await call(U2, "POST", `${base}/providers/anthropic`, {
+					apiKey: "sk-ant-by-u2-BBBB",
 				})
 			).status,
-		).toBe(403);
-	});
+		).toBe(200);
+		// 登録していないプロバイダなら、PUT(set-provider)でも足せる
+		expect(
+			(
+				await call(U3, "PUT", `${base}/providers/xai`, {
+					apiKey: "sk-xai-by-u3-CCCC",
+				})
+			).status,
+		).toBe(200);
 
-	it("API キーを登録した人(発行した人でない)は、ほかのキーも登録・差し替え・外すことができる", async () => {
-		const { db, call, issue, get } = await apiSetup();
-		const { id } = await issue();
-		// 0009 より前のデータのように、U2 のキーが結び付いている
-		await seedProviderKey(db, "pk-u2", U2, "openrouter");
-		db.rows(
-			"INSERT INTO sigw_key_providers VALUES (?, 'openrouter', 'pk-u2', 1)",
-			id,
+		const seen = async (user: string) => {
+			const key = await get(user, id);
+			return [
+				key.editable,
+				...key.providerKeys.map((item) => [item.ownerId, item.editable]),
+			];
+		};
+		expect(await seen(U1)).toEqual([true, [U1, true], [U2, true], [U3, true]]);
+		expect(await seen(U2)).toEqual([
+			false,
+			[U1, false],
+			[U2, true],
+			[U3, false],
+		]);
+
+		const [first, second, third] = (await get(U1, id)).providerKeys;
+		const one = (keyId?: string) => `${base}/provider-keys/${keyId}`;
+		const apiKey = "sk-ant-changed-DDDD";
+		// ほかの人のキー
+		for (const target of [first, third]) {
+			expect((await call(U2, "PUT", one(target?.id), { apiKey })).status).toBe(
+				403,
+			);
+			expect((await call(U2, "DELETE", one(target?.id))).status).toBe(403);
+		}
+		expect(
+			(await call(U2, "PUT", `${base}/providers/xai`, { apiKey })).status,
+		).toBe(403);
+		expect((await call(U2, "DELETE", `${base}/providers/xai`)).status).toBe(
+			403,
 		);
-		expect((await get(U2, id)).editable).toBe(true);
+		// sigw キーそのもの
+		expect((await call(U2, "PATCH", base, settings)).status).toBe(403);
+		expect((await call(U2, "POST", `${base}/token`)).status).toBe(403);
+		expect((await call(U2, "DELETE", base)).status).toBe(403);
+		expect((await call(U2, "POST", `${base}/delete`)).status).toBe(403);
+
+		// 自分のキーは差し替えられ、発行した人は誰のキーでも外せる
+		expect((await call(U2, "PUT", one(second?.id), { apiKey })).status).toBe(
+			200,
+		);
+		expect((await call(U1, "DELETE", one(third?.id))).status).toBe(200);
 		expect(
-			(
-				await call(U2, "PUT", `/sigw-keys/${id}/providers/anthropic`, {
-					apiKey: "sk-ant-by-u2-CCCC",
-				})
-			).status,
-		).toBe(200);
-		expect(
-			(await call(U2, "DELETE", `/sigw-keys/${id}/providers/openrouter`))
-				.status,
-		).toBe(200);
-		const key = await get(U1, id);
-		expect(
-			key.providerKeys.map((item) => [item.provider, item.ownerId]),
-		).toEqual([["anthropic", U2]]);
-		// U3 は関わっていない
-		expect(
-			(await call(U3, "DELETE", `/sigw-keys/${id}/providers/anthropic`)).status,
-		).toBe(403);
+			(await get(U1, id)).providerKeys.map((item) => [
+				item.ownerId,
+				item.keyLast4,
+			]),
+		).toEqual([
+			[U1, "AAAA"],
+			[U2, "DDDD"],
+		]);
 	});
 
 	it("無効にした sigw キーには、登録も差し替えも外すこともできない", async () => {
