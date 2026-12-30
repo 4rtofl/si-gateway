@@ -13,6 +13,7 @@
 
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { handleApi } from "./api/router.ts";
+import { purgeOldKeyRefs } from "./db/key-refs.ts";
 import { purgeDeletedProviderKeys } from "./db/keys.ts";
 import { purgeExpiredSessions } from "./db/sessions.ts";
 import { jstDayAndHour, monthOf, previousMonth } from "./lib/time.ts";
@@ -154,6 +155,11 @@ export async function runScheduled(env: Env, now: number): Promise<void> {
 			await purgeExpiredGithubTokens(env.DB, now);
 		} catch (error) {
 			console.error("期限の切れた GitHub のトークンを消せませんでした", error);
+		}
+		try {
+			await purgeOldKeyRefs(env.DB, now);
+		} catch (error) {
+			console.error("古い応答の手がかりを消せませんでした", error);
 		}
 	}
 	if (day === 1) {

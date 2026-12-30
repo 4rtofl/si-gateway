@@ -6,6 +6,7 @@
  */
 
 import { touchAgentSession } from "../db/agent-sessions.ts";
+import { saveKeyRefs } from "../db/key-refs.ts";
 import { insertUsageEvent } from "../db/usage.ts";
 import { computeCostNano, findPrice } from "../pricing/cost.ts";
 import { loadProviderPrices } from "../pricing/store.ts";
@@ -28,6 +29,7 @@ import {
 	resolveCredential,
 } from "./auth.ts";
 import { modelAllowed } from "./models.ts";
+import { keyHints, pickProviderKey, RefCollector } from "./pick-key.ts";
 import { isBlockedPath, PROVIDER_IDS, type ProviderSpec } from "./providers.ts";
 import {
 	collectFromJson,
@@ -140,6 +142,9 @@ interface Prepared {
 	model: string | null;
 	stream: boolean;
 	json: boolean;
+	/** JSON のオブジェクトとして読んだ本文と、その文字列。読めなければ null */
+	parsed: Json | null;
+	text: string | null;
 }
 
 async function prepareBody(
@@ -148,21 +153,49 @@ async function prepareBody(
 	path: string,
 ): Promise<Prepared> {
 	if (request.method === "GET" || request.method === "HEAD" || !request.body) {
-		return { body: null, model: null, stream: false, json: true };
+		return {
+			body: null,
+			model: null,
+			stream: false,
+			json: true,
+			parsed: null,
+			text: null,
+		};
 	}
 	const contentType = request.headers.get("content-type") ?? "";
 	if (!contentType.includes("json")) {
-		return { body: request.body, model: null, stream: false, json: false };
+		return {
+			body: request.body,
+			model: null,
+			stream: false,
+			json: false,
+			parsed: null,
+			text: null,
+		};
 	}
 	const text = await request.text();
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);
 	} catch {
-		return { body: text, model: null, stream: false, json: true };
+		return {
+			body: text,
+			model: null,
+			stream: false,
+			json: true,
+			parsed: null,
+			text,
+		};
 	}
 	if (!isObject(parsed)) {
-		return { body: text, model: null, stream: false, json: true };
+		return {
+			body: text,
+			model: null,
+			stream: false,
+			json: true,
+			parsed: null,
+			text,
+		};
 	}
 	const model = typeof parsed.model === "string" ? parsed.model : null;
 	const stream = parsed.stream === true;
@@ -172,6 +205,8 @@ async function prepareBody(
 		model,
 		stream,
 		json: true,
+		parsed,
+		text,
 	};
 }
 
@@ -313,8 +348,8 @@ export async function handleProxy(
 		);
 	}
 	// パスのプロバイダに結び付いたプロバイダキーを使う。ほかのプロバイダの設定(無効)は見ない
-	const providerKey = key.providers[provider.id];
-	if (!providerKey) {
+	const registered = key.providers[provider.id];
+	if (!registered) {
 		const linked = PROVIDER_IDS.filter((id) => key.providers[id]);
 		return errorResponse(
 			provider,
@@ -323,7 +358,8 @@ export async function handleProxy(
 			"invalid_request_error",
 		);
 	}
-	if (providerKey.disabled) {
+	const [firstKey, ...otherKeys] = registered.filter((item) => !item.disabled);
+	if (!firstKey) {
 		return errorResponse(
 			provider,
 			401,
@@ -374,6 +410,23 @@ export async function handleProxy(
 		}
 	}
 
+	// 1本だけなら選ばないので、手がかりも調べない
+	const providerKey =
+		otherKeys.length === 0
+			? firstKey
+			: await pickProviderKey(
+					env.DB,
+					provider.id,
+					[firstKey, ...otherKeys],
+					await keyHints(
+						provider.id,
+						request.method,
+						upstreamPath,
+						search,
+						prepared.parsed,
+						prepared.text,
+					),
+				);
 	const meta: MeterContext = {
 		env,
 		key,
@@ -392,6 +445,10 @@ export async function handleProxy(
 			request.method === "POST" &&
 			upstreamPath === "/v1/sessions",
 		anthropicBeta: request.headers.get("anthropic-beta"),
+		refs:
+			otherKeys.length === 0
+				? null
+				: RefCollector.for(provider.id, request.method, upstreamPath),
 	};
 
 	// Managed Agents のセッション(docs/design.md 5.3)。利用者は resolved で決まっているので、
@@ -488,7 +545,7 @@ export async function handleProxy(
 interface MeterContext {
 	env: Env;
 	key: KeyInfo;
-	/** パスのプロバイダに結び付いた、この呼び出しで使うプロバイダキー */
+	/** パスのプロバイダに結び付いたもののうち、この呼び出しで使うプロバイダキー */
 	providerKey: ProviderKeyInfo;
 	userId: string;
 	month: string;
@@ -503,6 +560,8 @@ interface MeterContext {
 	/** POST /v1/sessions(Managed Agents のセッションを作る) */
 	createsAgentSession: boolean;
 	anthropicBeta: string | null;
+	/** 応答の続きの手がかりを集めるもの。API キーが1本だけのときなど、残さなくてよければ null */
+	refs: RefCollector | null;
 }
 
 function emptyReport(): UsageReport {
@@ -529,10 +588,14 @@ async function meter(
 		let report: UsageReport;
 		let error: string | null = null;
 		if (contentType.includes("text/event-stream")) {
-			report = await collectFromSse(stream, meta.provider.usageStyle);
+			report = await collectFromSse(
+				stream,
+				meta.provider.usageStyle,
+				meta.refs,
+			);
 		} else if (contentType.includes("json") || status >= 400) {
 			const text = await new Response(stream).text();
-			report = collectFromJson(text, meta.provider.usageStyle);
+			report = collectFromJson(text, meta.provider.usageStyle, meta.refs);
 			if (status >= 400) {
 				error = text.slice(0, 500);
 			} else if (meta.createsAgentSession) {
@@ -555,6 +618,17 @@ async function meter(
 			// 音声や画像のファイルなど。使用量は読めないので、読み捨てる
 			await stream.cancel();
 			report = emptyReport();
+		}
+		if (meta.refs && status < 400) {
+			await saveKeyRefs(
+				meta.env.DB,
+				meta.provider.id,
+				meta.providerKey.providerKeyId,
+				await meta.refs.refs(),
+				meta.startedAt,
+			).catch((error) => {
+				console.error("応答の続きの手がかりを記録できませんでした", error);
+			});
 		}
 		await record(meta, status, ttfbMs, report, requestId, error);
 	} catch (error) {

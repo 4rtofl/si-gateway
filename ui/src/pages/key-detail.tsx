@@ -1,4 +1,5 @@
 import type {
+	LinkedProviderKeyJson,
 	ProviderJson,
 	SigwKeyJson,
 	SigwKeyTokenJson,
@@ -30,18 +31,26 @@ import { ApiKeyInput, SigwKeyForm } from "@/parts/sigw-key-form";
 import { LimitBar } from "@/parts/usage";
 import { keyState } from "./keys.tsx";
 
-/** sigw キーに、1つのプロバイダの API キーを登録する(登録済みなら差し替える)シート */
+/** API キーを登録するプロバイダ。replaces があれば、そのキーを差し替える */
+interface ApiKeyTarget {
+	provider: ProviderJson;
+	replaces?: LinkedProviderKeyJson;
+}
+
+/** sigw キーに、1つのプロバイダの API キーを登録するか、選んだキーを差し替えるシート */
 function ApiKeySheet({
 	sigwKeyId,
-	provider,
+	target,
 	onOpenChange,
 	onSaved,
 }: {
 	sigwKeyId: string;
-	provider: ProviderJson | null;
+	target: ApiKeyTarget | null;
 	onOpenChange: (open: boolean) => void;
 	onSaved: () => void;
 }) {
+	const provider = target?.provider;
+	const replaces = target?.replaces;
 	const toast = useToast();
 	const [apiKey, setApiKey] = useState("");
 	const [busy, setBusy] = useState(false);
@@ -50,10 +59,12 @@ function ApiKeySheet({
 		if (!provider) return;
 		setBusy(true);
 		try {
-			await api(`/sigw-keys/${sigwKeyId}/providers/${provider.id}`, {
-				method: "PUT",
-				body: { apiKey },
-			});
+			await api(
+				replaces
+					? `/sigw-keys/${sigwKeyId}/provider-keys/${replaces.id}`
+					: `/sigw-keys/${sigwKeyId}/providers/${provider.id}`,
+				{ method: replaces ? "PUT" : "POST", body: { apiKey } },
+			);
 			toast("登録しました。反映まで最大30秒かかります。");
 			setApiKey("");
 			onOpenChange(false);
@@ -66,7 +77,7 @@ function ApiKeySheet({
 	};
 	return (
 		<Sheet
-			open={provider !== null}
+			open={target !== null}
 			onOpenChange={(next) => {
 				onOpenChange(next);
 				if (!next) setApiKey("");
@@ -74,7 +85,10 @@ function ApiKeySheet({
 		>
 			<SheetContent>
 				<SheetHeader>
-					<SheetTitle>{provider?.label} の API キーを登録</SheetTitle>
+					<SheetTitle>
+						{provider?.label} の API キー
+						{replaces ? `(末尾 ${replaces.keyLast4})を差し替え` : "を登録"}
+					</SheetTitle>
 				</SheetHeader>
 				<SheetBody>
 					<Form onSubmit={submit}>
@@ -87,7 +101,7 @@ function ApiKeySheet({
 							required
 						/>
 						<Button type="submit" isLoading={busy} fullWidth>
-							登録
+							{replaces ? "差し替える" : "登録"}
 						</Button>
 					</Form>
 				</SheetBody>
@@ -159,8 +173,8 @@ export function KeyDetailPage() {
 	const toast = useToast();
 	const navigate = useNavigate();
 	const key = useData<SigwKeyJson>(`/sigw-keys/${id}`);
-	// API キーを登録するプロバイダ。null ならシートを閉じている
-	const [registering, setRegistering] = useState<ProviderJson | null>(null);
+	// API キーを登録するプロバイダか、差し替えるキー。null ならシートを閉じている
+	const [registering, setRegistering] = useState<ApiKeyTarget | null>(null);
 	const events = useData<UsageEventJson[]>(
 		`/usage/events?key=${id}&month=${me.month}&limit=200`,
 	);
@@ -181,15 +195,19 @@ export function KeyDetailPage() {
 	const editable = data.editable;
 	const active = data.revokedAt === null;
 
-	const removeProviderKey = async (provider: ProviderJson) => {
+	const removeProviderKey = async (
+		provider: ProviderJson,
+		providerKey: LinkedProviderKeyJson,
+		last: boolean,
+	) => {
 		if (
 			!window.confirm(
-				`${provider.label} の API キーを外しますか？外したキーは削除され、元には戻せません。この sigw キーでは ${provider.label} を呼べなくなります。`,
+				`${provider.label} の API キー(末尾 ${providerKey.keyLast4})を外しますか？外したキーは削除され、元には戻せません。${last ? `この sigw キーでは ${provider.label} を呼べなくなります。` : ""}`,
 			)
 		)
 			return;
 		try {
-			await api(`/sigw-keys/${data.id}/providers/${provider.id}`, {
+			await api(`/sigw-keys/${data.id}/provider-keys/${providerKey.id}`, {
 				method: "DELETE",
 			});
 			toast("外しました。反映まで最大30秒かかります。");
@@ -301,60 +319,75 @@ export function KeyDetailPage() {
 			<Section title="API キー">
 				<ul className="divide-y divide-[var(--border)]">
 					{me.providers.map((provider) => {
-						const providerKey = data.providerKeys.find(
+						const providerKeys = data.providerKeys.filter(
 							(item) => item.provider === provider.id,
 						);
 						return (
-							<li
-								key={provider.id}
-								className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3"
-							>
-								<div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm">
-									<span className="font-medium">{provider.label}</span>
-									{providerKey ? (
-										<>
+							<li key={provider.id} className="space-y-2 py-3">
+								<div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+									<div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm">
+										<span className="font-medium">{provider.label}</span>
+										{providerKeys.length === 0 && (
+											<span className="text-xs text-[var(--text-muted)]">
+												未登録
+											</span>
+										)}
+										{providerKeys.length > 1 && (
+											<span className="text-xs text-[var(--text-muted)]">
+												呼び出しごとに無作為に選びます。ファイルなどは、先頭のキーを使います。
+											</span>
+										)}
+									</div>
+									{editable && active && (
+										<Button
+											size="sm"
+											onClick={() => setRegistering({ provider })}
+										>
+											{providerKeys.length === 0 ? "登録" : "追加"}
+										</Button>
+									)}
+								</div>
+								{providerKeys.map((providerKey) => (
+									<div
+										key={providerKey.id}
+										className="flex flex-wrap items-center gap-x-4 gap-y-2"
+									>
+										<div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
 											<span className="text-xs text-[var(--text-muted)]">
 												末尾 {providerKey.keyLast4}({providerKey.ownerName})
 											</span>
 											{providerKey.disabled && (
 												<Badge tone="danger">無効</Badge>
 											)}
-										</>
-									) : (
-										<span className="text-xs text-[var(--text-muted)]">
-											未登録
-										</span>
-									)}
-								</div>
-								{editable && active && (
-									<div className="flex items-center gap-2">
-										{providerKey ? (
-											<>
+										</div>
+										{editable && active && (
+											<div className="flex items-center gap-2">
 												<Button
 													variant="secondary"
 													size="sm"
-													onClick={() => setRegistering(provider)}
+													onClick={() =>
+														setRegistering({ provider, replaces: providerKey })
+													}
 												>
 													差し替える
 												</Button>
 												<Button
 													variant="secondary"
 													size="sm"
-													onClick={() => removeProviderKey(provider)}
+													onClick={() =>
+														removeProviderKey(
+															provider,
+															providerKey,
+															providerKeys.length === 1,
+														)
+													}
 												>
 													外す
 												</Button>
-											</>
-										) : (
-											<Button
-												size="sm"
-												onClick={() => setRegistering(provider)}
-											>
-												登録
-											</Button>
+											</div>
 										)}
 									</div>
-								)}
+								))}
 							</li>
 						);
 					})}
@@ -362,7 +395,7 @@ export function KeyDetailPage() {
 			</Section>
 			<ApiKeySheet
 				sigwKeyId={data.id}
-				provider={registering}
+				target={registering}
 				onOpenChange={(open) => {
 					if (!open) setRegistering(null);
 				}}

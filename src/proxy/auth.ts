@@ -1,6 +1,6 @@
 /*
  * 中継のときの認証。sigw キーと個人トークンから、利用者と、sigw キーに結び付いたプロバイダキーを引く。
- * どのプロバイダキーを使うかは、パスのプロバイダで決める(handler.ts)。
+ * どのプロバイダキーを使うかは、パスのプロバイダで決める(handler.ts)。同じプロバイダに2本以上あれば、その中から選ぶ(pick-key.ts)。
  * Bobert からの代理の呼び出し(BobertGateway)では、個人トークンの代わりに x-sigw-user の Discord ID で利用者を決める。
  * GitHub Actions からの呼び出しでは、OIDC トークンと取り替えたトークン(sgg_…)で利用者を決める(github.ts)。
  *
@@ -100,8 +100,8 @@ export interface ProviderKeyInfo {
 export interface KeyInfo {
 	sigwKeyId: string;
 	purpose: string;
-	/** プロバイダごとのプロバイダキー。結び付いていないプロバイダはない */
-	providers: Partial<Record<ProviderId, ProviderKeyInfo>>;
+	/** プロバイダごとのプロバイダキー(登録した順)。結び付いていないプロバイダはない */
+	providers: Partial<Record<ProviderId, ProviderKeyInfo[]>>;
 	allowedModels: string[] | null;
 	monthlyLimitNano: number | null;
 	expiresAt: number | null;
@@ -179,7 +179,8 @@ const KEY_SQL =
 
 const LINKS_SQL = `SELECT l.provider, l.provider_key_id, p.owner_id, p.encrypted_key, p.disabled_at
 	FROM sigw_key_providers l JOIN provider_keys p ON p.id = l.provider_key_id
-	WHERE l.sigw_key_id = (SELECT id FROM sigw_keys WHERE token_hash = ?) AND p.deleted_at IS NULL`;
+	WHERE l.sigw_key_id = (SELECT id FROM sigw_keys WHERE token_hash = ?) AND p.deleted_at IS NULL
+	ORDER BY l.created_at, l.rowid`;
 
 /**
  * 利用者の引き方。個人トークンのハッシュか、GitHub のトークンのハッシュか、Discord ID か。
@@ -247,9 +248,11 @@ async function load(
 		(spendResult?.results[0] as { cost: number } | undefined)?.cost ?? 0;
 	let key: KeyInfo | null = null;
 	if (row) {
-		const providers: Partial<Record<ProviderId, ProviderKeyInfo>> = {};
+		const providers: Partial<Record<ProviderId, ProviderKeyInfo[]>> = {};
 		for (const link of links) {
-			providers[link.provider] = {
+			const list = providers[link.provider] ?? [];
+			providers[link.provider] = list;
+			list.push({
 				providerKeyId: link.provider_key_id,
 				ownerId: link.owner_id,
 				apiKey: await decryptText(
@@ -257,7 +260,7 @@ async function load(
 					link.encrypted_key,
 				),
 				disabled: link.disabled_at !== null,
-			};
+			});
 		}
 		key = {
 			sigwKeyId: row.id,
