@@ -8,7 +8,8 @@
  *   発行したあとでも入れられるが、外せない(Bobert の Vault のあるワークスペースのキーを、個人トークンで使えるようにしないため)
  * - 「Daichoo の精算に含めない」も sigw キーの設定。入れると、この sigw キーの使用量は精算の合計に入れない(src/settle/run.ts)。
  *   いつでも入れたり外したりできる
- * - sigw キーの変更・無効化・削除と、API キーの登録・差し替え・外すのは、発行した人と、API キーを登録した人ができる(canEditSigwKey)
+ * - sigw キーの変更・無効化・削除と、トークンの表示は、発行した人だけができる(canEditSigwKey)
+ * - API キーを足すのは誰でもできる。差し替え・外すのは、そのキーを登録した人と、sigw キーを発行した人ができる(canEditProviderKey)
  * - sigw キーのトークンは、ハッシュのほかに、暗号化したものも保存する。変えられる人は、発行したあとでもトークンを表示できる(revealSigwKeyToken)
  * - 外した・差し替えた API キーは削除する。削除しても行は残し、秘密の値(暗号化したキー、トークンのハッシュ)だけを消す。
  *   sigw キーは、暗号化したトークンも消す。過去の使用量に名前を出すため。削除したキーは、一覧にも出さない
@@ -426,18 +427,32 @@ export async function createSigwKey(
 	return { id, token };
 }
 
-/**
- * sigw キーを変えられる人か。発行した人と、登録した API キーの所有者(登録した人)。
- * 設定の変更、無効化、削除、API キーの登録・差し替え・外すのは、すべてこの人たち
- */
+/** sigw キーの設定の変更、無効化、削除、トークンの表示ができる人か。発行した人だけ */
 export function canEditSigwKey(
-	key: Pick<SigwKey, "createdBy" | "providerKeys">,
+	key: Pick<SigwKey, "createdBy">,
 	actorId: string,
 ): boolean {
-	return (
-		key.createdBy === actorId ||
-		key.providerKeys.some((providerKey) => providerKey.ownerId === actorId)
-	);
+	return key.createdBy === actorId;
+}
+
+/**
+ * sigw キーに登録した API キーを、差し替え・外すことができる人か。そのキーを登録した人と、sigw キーを発行した人。
+ * API キーを足すのは誰でもできるので、足しただけで sigw キーやほかの人のキーを変えられないように、canEditSigwKey と分ける
+ */
+export function canEditProviderKey(
+	key: Pick<SigwKey, "createdBy">,
+	providerKey: Pick<LinkedProviderKey, "ownerId">,
+	actorId: string,
+): boolean {
+	return key.createdBy === actorId || providerKey.ownerId === actorId;
+}
+
+async function requireSigwKey(db: D1Database, id: string): Promise<SigwKey> {
+	const key = await getSigwKey(db, id);
+	if (!key) {
+		throw notFound("sigw キーが見つかりません");
+	}
+	return key;
 }
 
 async function requireEditable(
@@ -445,14 +460,9 @@ async function requireEditable(
 	id: string,
 	actorId: string,
 ): Promise<SigwKey> {
-	const key = await getSigwKey(db, id);
-	if (!key) {
-		throw notFound("sigw キーが見つかりません");
-	}
+	const key = await requireSigwKey(db, id);
 	if (!canEditSigwKey(key, actorId)) {
-		throw forbidden(
-			"sigw キーを変えられるのは、発行した人と、API キーを登録した人だけです",
-		);
+		throw forbidden("sigw キーを変えられるのは、発行した人だけです");
 	}
 	return key;
 }
@@ -489,17 +499,25 @@ export async function updateSigwKey(
 		.run();
 }
 
-/** API キーを変えられる sigw キーを引く。無効にした sigw キーの API キーは変えられない */
-async function requireActive(
-	db: D1Database,
-	id: string,
-	actorId: string,
-): Promise<SigwKey> {
-	const key = await requireEditable(db, id, actorId);
+/** API キーを足したり変えたりする sigw キーを引く。無効にした sigw キーの API キーは変えられない */
+async function requireActive(db: D1Database, id: string): Promise<SigwKey> {
+	const key = await requireSigwKey(db, id);
 	if (key.revokedAt !== null) {
 		throw badRequest("無効にした sigw キーは変えられません");
 	}
 	return key;
+}
+
+function requireProviderKeyEditable(
+	key: SigwKey,
+	providerKey: LinkedProviderKey,
+	actorId: string,
+): void {
+	if (!canEditProviderKey(key, providerKey, actorId)) {
+		throw forbidden(
+			"API キーを差し替えたり外したりできるのは、そのキーを登録した人と、sigw キーを発行した人だけです",
+		);
+	}
 }
 
 function touchStatement(
@@ -609,7 +627,7 @@ function requireLinkedKey(
 	return linked;
 }
 
-/** sigw キーに API キーを足す。同じプロバイダに何本でも登録できる */
+/** sigw キーに API キーを足す。発行した人でなくてもできる。同じプロバイダに何本でも登録できる */
 export async function addSigwKeyProviderKey(
 	db: D1Database,
 	encryptionSecret: string,
@@ -617,7 +635,7 @@ export async function addSigwKeyProviderKey(
 	actorId: string,
 	input: NewApiKey,
 ): Promise<void> {
-	const key = await requireActive(db, id, actorId);
+	const key = await requireActive(db, id);
 	const apiKey = validateApiKey(input);
 	await linkNewKey(db, encryptionSecret, key, actorId, apiKey);
 }
@@ -631,8 +649,9 @@ export async function replaceSigwKeyProviderKey(
 	providerKeyId: string,
 	input: Omit<NewApiKey, "provider">,
 ): Promise<void> {
-	const key = await requireActive(db, id, actorId);
+	const key = await requireActive(db, id);
 	const previous = requireLinkedKey(key, providerKeyId);
+	requireProviderKeyEditable(key, previous, actorId);
 	const apiKey = validateApiKey({ ...input, provider: previous.provider });
 	await replaceKey(db, encryptionSecret, key, actorId, previous, apiKey);
 }
@@ -644,8 +663,9 @@ export async function removeSigwKeyProviderKey(
 	actorId: string,
 	providerKeyId: string,
 ): Promise<void> {
-	const key = await requireActive(db, id, actorId);
-	requireLinkedKey(key, providerKeyId);
+	const key = await requireActive(db, id);
+	const current = requireLinkedKey(key, providerKeyId);
+	requireProviderKeyEditable(key, current, actorId);
 	await unlinkKey(db, id, providerKeyId);
 }
 
@@ -660,10 +680,11 @@ export async function setSigwKeyProvider(
 	actorId: string,
 	input: NewApiKey,
 ): Promise<void> {
-	const key = await requireActive(db, id, actorId);
+	const key = await requireActive(db, id);
 	const apiKey = validateApiKey(input);
 	const previous = onlyKeyOf(key, apiKey.provider);
 	if (previous) {
+		requireProviderKeyEditable(key, previous, actorId);
 		await replaceKey(db, encryptionSecret, key, actorId, previous, apiKey);
 	} else {
 		await linkNewKey(db, encryptionSecret, key, actorId, apiKey);
@@ -683,9 +704,10 @@ export async function removeSigwKeyProvider(
 	if (!isProviderId(provider)) {
 		throw badRequest(`プロバイダ ${provider} には対応していません`);
 	}
-	const key = await requireActive(db, id, actorId);
+	const key = await requireActive(db, id);
 	const current = onlyKeyOf(key, provider);
 	if (current) {
+		requireProviderKeyEditable(key, current, actorId);
 		await unlinkKey(db, id, current.id);
 	}
 }

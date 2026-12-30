@@ -191,7 +191,7 @@ export function KeyDetailPage() {
 	}
 	const data = key.data;
 	const state = keyState(data);
-	// 変えられるか(発行した人と、API キーを登録した人)は、API が決める
+	// 設定を変えられるか(発行した人)は、API が決める。API キーを足すのは誰でもできる
 	const editable = data.editable;
 	const active = data.revokedAt === null;
 
@@ -338,7 +338,7 @@ export function KeyDetailPage() {
 											</span>
 										)}
 									</div>
-									{editable && active && (
+									{active && (
 										<Button
 											size="sm"
 											onClick={() => setRegistering({ provider })}
@@ -360,7 +360,7 @@ export function KeyDetailPage() {
 												<Badge tone="danger">無効</Badge>
 											)}
 										</div>
-										{editable && active && (
+										{providerKey.editable && active && (
 											<div className="flex items-center gap-2">
 												<Button
 													variant="secondary"

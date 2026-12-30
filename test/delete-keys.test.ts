@@ -444,13 +444,14 @@ describe("外した・差し替えた API キーの削除", () => {
 });
 
 describe("sigw キーの削除", () => {
-	it("発行した人と、API キーを登録した人だけが削除できる", async () => {
+	it("発行した人だけが削除できる。API キーを登録した人も 403", async () => {
 		const { db, call } = await setup();
 		expect((await call(U4, "POST", "/sigw-keys/sk/delete")).status).toBe(403);
 		expect(db.rows("SELECT deleted_at FROM sigw_keys")).toEqual([
 			{ deleted_at: null },
 		]);
-		expect((await call(U3, "POST", "/sigw-keys/sk/delete")).status).toBe(200);
+		expect((await call(U3, "POST", "/sigw-keys/sk/delete")).status).toBe(403);
+		expect((await call(U1, "POST", "/sigw-keys/sk/delete")).status).toBe(200);
 		expect((await call(U1, "POST", "/sigw-keys/sk/delete")).status).toBe(404);
 	});
 

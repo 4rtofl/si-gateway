@@ -11,6 +11,7 @@ import {
 } from "../db/cli-logins.ts";
 import {
 	addSigwKeyProviderKey,
+	canEditProviderKey,
 	canEditSigwKey,
 	createSigwKey,
 	deleteSigwKey,
@@ -420,6 +421,10 @@ async function sigwKeysWithSpend(
 	const byKey = new Map(spend.map((row) => [row.sigwKeyId, row]));
 	return keys.map((key) => ({
 		...key,
+		providerKeys: key.providerKeys.map((providerKey) => ({
+			...providerKey,
+			editable: canEditProviderKey(key, providerKey, user.id),
+		})),
 		editable: key.deletedAt === null && canEditSigwKey(key, user.id),
 		monthSpendNano: byKey.get(key.id)?.costNano ?? 0,
 		monthRequests: byKey.get(key.id)?.requests ?? 0,
@@ -477,7 +482,7 @@ route("PATCH", "/sigw-keys/:id", async ({ env, user, params, request }) => {
 	await updateSigwKey(env.DB, params.id ?? "", user.id, sigwKeySettings(input));
 });
 
-// トークンを表示する。発行した人と、API キーを登録した人だけ。GET にしないのは、Cookie のときに同じオリジンからの要求だけを通すため
+// トークンを表示する。発行した人だけ。GET にしないのは、Cookie のときに同じオリジンからの要求だけを通すため
 route(
 	"POST",
 	"/sigw-keys/:id/token",
@@ -491,7 +496,7 @@ route(
 	}),
 );
 
-// API キーを足す。同じプロバイダに何本でも登録できる
+// API キーを足す。発行した人でなくてもできる。同じプロバイダに何本でも登録できる
 route(
 	"POST",
 	"/sigw-keys/:id/providers/:provider",

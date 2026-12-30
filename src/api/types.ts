@@ -53,6 +53,8 @@ export interface LinkedProviderKeyJson {
 	disabled: boolean;
 	/** 登録した時刻 */
 	linkedAt: number;
+	/** 呼び出した人が、このキーを差し替え・外すことができるか(登録した人と、sigw キーを発行した人) */
+	editable: boolean;
 }
 
 export interface SigwKeyJson {
@@ -74,7 +76,7 @@ export interface SigwKeyJson {
 	delegatedOnly: boolean;
 	/** Daichoo の精算に含めない。この sigw キーの使用量は、精算の合計に入れず、台帳にも書かない */
 	settlementExcluded: boolean;
-	/** 呼び出した人が、設定の変更・無効化・削除と、API キーの登録・差し替え・外す、トークンの表示をできるか */
+	/** 呼び出した人が、設定の変更・無効化・削除と、トークンの表示をできるか(発行した人だけ)。API キーを足すのは誰でもできる */
 	editable: boolean;
 	/** トークンを表示できるか(POST /sigw-keys/:id/token)。0012 より前に発行したキーは false */
 	tokenRevealable: boolean;
